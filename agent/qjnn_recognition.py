@@ -19,6 +19,7 @@ from qjnn_foreground import PackageForegroundRecognition
 from qjnn_reward import RewardClothesRecognition, RewardSuitShowcaseRecognition
 from qjnn_signin import SigninStateRecognition
 from qjnn_limited_signin import LimitedSigninPageRecognition
+from qjnn_home_theme import HomeThemeNeededRecognition
 
 try:
     from maa.agent.agent_server import AgentServer
@@ -209,6 +210,7 @@ if AgentServer is not None:
 
     AgentServer.custom_recognition("qjnn_signin_state")(SigninStateRecognition)
     AgentServer.custom_recognition("qjnn_limited_signin_page")(LimitedSigninPageRecognition)
+    AgentServer.custom_recognition("qjnn_home_theme_needed")(HomeThemeNeededRecognition)
 
     @AgentServer.custom_recognition("qjnn_first_text_in_rois")
     class FirstTextInRois(CustomRecognition):

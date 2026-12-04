@@ -1,4 +1,4 @@
-# MaaMiracleNikki v0.1.2-rc.2
+# MaaMiracleNikki v0.1.2-rc.3
 
 《奇迹暖暖》国服日常小助手，提供中文图形界面、任务选择、进度日志和安全停止。支持 Windows 10/11 x64，完整解压即可运行，无需安装 Python。
 
@@ -8,20 +8,24 @@
 
 ## 本版更新
 
-- 清理 Windows 包中的发布前标记与过期说明，随包教程与公开文档保持一致。
-- 精简 GUI 使用说明，将线程、内部回调和任务入口实现移至开发文档。
-- 重新构建完整 Windows 包；保留原有 14 项任务、GUI 业务逻辑、ADB 连接、随机延迟及用户配置兼容性。
+- 增加活动生日封面与日历免费奖励识别，使用两张局部感叹号模板；启用限时活动签到后先处理活动，再进行普通签到。
+- 正式任务识别到不支持的主页主题时尝试切换为浅空悠歌，并回到 P2 后继续。
+- 增加游戏退回模拟器桌面后的有限恢复，保留本轮任务进度与购买保护记录。
+- 改善联盟、世界巡游、奖励弹窗、邮箱、签到和小屋的页面确认、重试及任务衔接。
+- 复用已核对与最新源码一致的 EXE，更新外部版本资源及完整 Windows ZIP。
+
+本版为 Pre-release。游戏局部识别模板的再分发授权尚未确认，详见素材声明；本项目不声明获得官方授权。
 
 ## 下载与安装
 
-**[下载 Windows x64 ZIP](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaMiracleNikki-Windows-x64.zip)** · [SHA256 校验文件](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaMiracleNikki-Windows-x64.zip.sha256)
+**[下载 Windows x64 ZIP](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.3/MaaMiracleNikki-Windows-x64.zip)** · [SHA256 校验文件](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.3/MaaMiracleNikki-Windows-x64.zip.sha256)
 
 1. 下载 ZIP，按下方说明校验后，完整解压到有写入权限的目录。不要在 ZIP 内运行，也不要只提取 EXE。
 2. 打开 `MaaMiracleNikki` 文件夹，双击 `MaaMiracleNikki.exe`；保留 `_internal`、更新器和其他随包文件。
 3. 自行准备游戏、模拟器及 ADB，按[新手教程](USER_GUIDE.md)填写目标实例的 ADB 地址和路径，完成连接与截图测试。
 4. 手动完成游戏登录，首次先只选“启动”，再逐项开启需要的任务和子选项。
 
-普通用户只需 Windows ZIP，建议同时下载校验文件；其余 16 个第三方源码及许可附件无需逐个下载，运行所需文件和许可说明已在 ZIP 中。
+普通用户只需 Windows ZIP，建议同时下载校验文件；第三方对应源码附件无需下载，运行所需文件和许可说明已在 ZIP 中。
 
 ### SHA256 校验
 
@@ -45,27 +49,6 @@ MMN 为非官方工具，与游戏运营方及 MAA Team 无隶属或背书关系
 
 ## 第三方许可与对应源码
 
-<details>
-<summary>许可、版本清单与对应源码下载（供开发者和再分发者）</summary>
+[第三方对应源码 ZIP](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.3/MaaMiracleNikki-ThirdParty-Sources.zip) 内含清单固定的 13 份原始归档、版本与 SHA256 清单及说明，供开发者和再分发者使用。它不是另一份安装包，普通用户无需下载。原始许可与来源说明已在完整 Windows ZIP 中提供。
 
-- [许可证与来源说明 ZIP](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MMN-v0.1.2-rc.2-licenses.zip)
-- [对应源码说明](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MMN-v0.1.2-rc.2-corresponding-source-README.md)
-- [版本、来源与 SHA256 清单](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MMN-v0.1.2-rc.2-corresponding-source-manifest.json)
-
-以下对应源码归档与二进制同时提供；MaaDeps/vcpkg 中包含 ports、补丁和构建材料，库替换说明见[对应源码与库替换](SOURCE_ACCESS_AND_RELINKING.md)。
-
-- [eigen-3.4.1.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/eigen-3.4.1.tar.gz)
-- [EmulatorExtras-54d3a3ad448f0541df3759ae91b571a6762daaf1.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/EmulatorExtras-54d3a3ad448f0541df3759ae91b571a6762daaf1.tar.gz)
-- [libzmq-v4.3.5.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/libzmq-v4.3.5.tar.gz)
-- [MaaAgentBinary-173d43c4b5518064b27720b0cf08c781f291eba9.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaAgentBinary-173d43c4b5518064b27720b0cf08c781f291eba9.tar.gz)
-- [MaaDeps-v2.12.6.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaDeps-v2.12.6.tar.gz)
-- [MaaFramework-v5.14.0.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaFramework-v5.14.0.tar.gz)
-- [MaaUtils-6e9ba33f6ad835418097d9324c01c44a82825a2b.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaUtils-6e9ba33f6ad835418097d9324c01c44a82825a2b.tar.gz)
-- [pyside-6.12.0.tar.xz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/pyside-6.12.0.tar.xz)
-- [qtbase-6.12.0.tar.xz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/qtbase-6.12.0.tar.xz)
-- [qtimageformats-6.12.0.tar.xz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/qtimageformats-6.12.0.tar.xz)
-- [qtsvg-6.12.0.tar.xz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/qtsvg-6.12.0.tar.xz)
-- [qttranslations-v6.12.0.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/qttranslations-v6.12.0.tar.gz)
-- [vcpkg-84bab45d415d22042bd0b9081aea57f362da3f35.tar.gz](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/vcpkg-84bab45d415d22042bd0b9081aea57f362da3f35.tar.gz)
-
-</details>
+MaaDeps/vcpkg 保留 ports、补丁和构建材料。库替换说明见[对应源码与库替换](SOURCE_ACCESS_AND_RELINKING.md)。提供第三方源码不代表游戏模板已获授权。

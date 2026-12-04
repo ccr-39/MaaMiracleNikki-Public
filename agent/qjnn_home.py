@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -44,6 +45,7 @@ HOME_PAGE_ARROW_TEMPLATES = {
 }
 
 
+@lru_cache(maxsize=8)
 def _load_template(path: Path):
     try:
         import cv2

@@ -9,6 +9,8 @@
         "next": [
             "QJNN_PrivateLoginForeground",
             "QJNN_UpdateConfirm",
+            "QJNN_StartupActivityDismiss",
+            "QJNN_HomeThemeRecovery",
             "QJNN_InGamePage",
             "QJNN_HomeScreenTemplateGate",
             "QJNN_StartButtonTemplateGate",
@@ -16,6 +18,112 @@
             "QJNN_QjnnForeground",
             "QJNN_StartAppAndEnterHome"
         ]
+    },
+    "QJNN_ActivityPopupSurface": {
+        "recognition": "Or",
+        "any_of": [
+            "QJNN_SigninBirthdayCalendarDismiss",
+            {
+                "recognition": "And",
+                "all_of": [
+                    {
+                        "recognition": "OCR",
+                        "expected": [
+                            "香甜奇"
+                        ],
+                        "threshold": 0.7,
+                        "roi": [
+                            200,
+                            360,
+                            380,
+                            250
+                        ]
+                    },
+                    {
+                        "recognition": "OCR",
+                        "expected": [
+                            "美妙心约"
+                        ],
+                        "threshold": 0.9,
+                        "roi": [
+                            200,
+                            740,
+                            330,
+                            210
+                        ]
+                    },
+                    {
+                        "recognition": "OCR",
+                        "expected": [
+                            "Happy"
+                        ],
+                        "threshold": 0.9,
+                        "roi": [
+                            240,
+                            580,
+                            210,
+                            150
+                        ]
+                    }
+                ]
+            },
+            {
+                "recognition": "And",
+                "all_of": [
+                    {
+                        "recognition": "OCR",
+                        "expected": [
+                            "^[＊*★☆✦ ]*活动[＊*★☆✦ ]*$"
+                        ],
+                        "threshold": 0.8,
+                        "roi": [
+                            140,
+                            190,
+                            440,
+                            260
+                        ]
+                    },
+                    {
+                        "recognition": "OCR",
+                        "expected": [
+                            "活动剩余时间"
+                        ],
+                        "threshold": 0.8,
+                        "roi": [
+                            20,
+                            190,
+                            680,
+                            330
+                        ]
+                    }
+                ]
+            }
+        ]
+    },
+    "QJNN_StartupActivityDismiss": {
+        "recognition": "And",
+        "all_of": [
+            "QJNN_QjnnForeground",
+            "QJNN_ActivityPopupSurface"
+        ],
+        "action": "Custom",
+        "custom_action": "qjnn_limited_signin",
+        "custom_action_param": {
+            "enabled": false,
+            "startup_popup": true
+        },
+        "timeout": 300000,
+        "max_hit": 5,
+        "post_delay": 800,
+        "next": [
+            "QJNN_WaitForGameState"
+        ],
+        "on_error": [
+            "QJNN_SafeStop"
+        ],
+        "focus": {
+            "Node.Action.Starting": "检测到启动活动弹窗，按限时活动签到设置处理后返回主页。"
+        }
     },
     "QJNN_InGamePage": {
         "recognition": "And",
@@ -105,7 +213,9 @@
         "next": [
             "QJNN_PrivateLoginForeground",
             "QJNN_UpdateConfirm",
+            "QJNN_StartupActivityDismiss",
             "QJNN_LoginScreen",
+            "QJNN_HomeThemeRecovery",
             "QJNN_InGamePage",
             "QJNN_HomeScreenTemplateGate",
             "QJNN_HomeScreen",
@@ -179,6 +289,8 @@
         "timeout": 660000,
         "next": [
             "QJNN_PrivateLoginForeground",
+            "QJNN_StartupActivityDismiss",
+            "QJNN_HomeThemeRecovery",
             "QJNN_InGamePage",
             "QJNN_LoginScreenGate",
             "QJNN_StartButtonTemplateGate",
@@ -301,6 +413,7 @@
         "action": "DoNothing",
         "post_delay": 400,
         "next": [
+            "QJNN_StartupActivityDismiss",
             "QJNN_HomeStable"
         ]
     },
@@ -314,6 +427,8 @@
         },
         "timeout": 360000,
         "next": [
+            "QJNN_StartupActivityDismiss",
+            "QJNN_HomeThemeRecovery",
             "QJNN_StartButton",
             "QJNN_EnterGameScreen",
             "QJNN_HomeScreen"
@@ -405,6 +520,8 @@
         "rate_limit": 400,
         "timeout": 5000,
         "on_error": [
+            "QJNN_StartupActivityDismiss",
+            "QJNN_HomeThemeRecovery",
             "QJNN_HomeStableTimeout"
         ],
         "focus": {
@@ -419,6 +536,29 @@
         ],
         "focus": {
             "Node.Action.Starting": "[Startup] Home base UI detected, but async home controls did not become ready"
+        }
+    },
+    "QJNN_HomeThemeRecovery": {
+        "recognition": "And",
+        "all_of": [
+            "QJNN_QjnnForeground",
+            {
+                "recognition": "Custom",
+                "custom_recognition": "qjnn_home_theme_needed"
+            }
+        ],
+        "action": "Custom",
+        "custom_action": "qjnn_home_theme_recovery",
+        "max_hit": 1,
+        "timeout": 120000,
+        "next": [
+            "QJNN_WaitForGameState"
+        ],
+        "on_error": [
+            "QJNN_SafeStop"
+        ],
+        "focus": {
+            "Node.Action.Starting": "主页任务入口未识别，自动切换到浅空悠歌主题。"
         }
     }
 }

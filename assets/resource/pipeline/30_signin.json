@@ -13,15 +13,45 @@
         }
     },
     "QJNN_Signin": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "next": [
+            "QJNN_SigninBirthdayCalendarDismiss",
+            "QJNN_SigninActivityDismiss",
             "QJNN_SigninRewardPopup",
             "QJNN_RewardSuitShowcase",
             "QJNN_RewardClothesScreen",
-            "QJNN_SigninScreenAfterClaim",
             "QJNN_SigninScreen",
+            "QJNN_SigninScreenAfterClaim",
             "QJNN_SigninHomeToP2"
         ],
         "on_error": ["QJNN_SigninFailure"]
+    },
+    "QJNN_SigninBirthdayCalendarDismiss": {
+        "recognition": "And",
+        "all_of": [
+            {"recognition": "OCR", "expected": ["每日登录都能收到一份惊喜礼物"], "threshold": 0.9, "roi": [70, 380, 580, 100]},
+            {"recognition": "OCR", "expected": ["生日庆典中.*美好祝福"], "threshold": 0.9, "roi": [70, 380, 580, 100]},
+            {"recognition": "OCR", "expected": ["Happy"], "threshold": 0.9, "roi": [70, 480, 130, 100]}
+        ],
+        "action": "Click",
+        "target": [300, 110, 120, 40],
+        "max_hit": 1,
+        "post_delay": 800,
+        "next": ["QJNN_Signin"],
+        "on_error": ["QJNN_SigninFailure"],
+        "focus": {"Node.Action.Starting": "已确认生日登录日历，点击框外收起后继续月签到。"}
+    },
+    "QJNN_SigninActivityDismiss": {
+        "recognition": "And",
+        "all_of": ["QJNN_QjnnForeground", "QJNN_ActivityPopupSurface"],
+        "action": "Click",
+        "target": [300, 110, 120, 40],
+        "max_hit": 5,
+        "post_delay": 800,
+        "next": ["QJNN_Signin"],
+        "on_error": ["QJNN_SigninFailure"],
+        "focus": {"Node.Action.Starting": "切换 P2 前检测到活动弹窗，点击框外收起后继续。"}
     },
     "QJNN_SigninHomeToP2": {
         "recognition": "Custom",
@@ -48,7 +78,8 @@
         "target": true,
         "max_hit": 1,
         "post_delay": 800,
-        "timeout": 5000,
+        "timeout": 20000,
+        "rate_limit": 400,
         "next": ["QJNN_SigninScreenAfterClaim", "QJNN_SigninScreen"],
         "on_error": ["QJNN_SigninFailure"]
     },
@@ -149,6 +180,8 @@
         ]
     },
     "QJNN_SigninScreen": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "recognition": "Custom",
         "custom_recognition": "qjnn_signin_state",
         "custom_recognition_param": {
@@ -172,6 +205,7 @@
                 "expected": [
                     "点击领取"
                 ],
+                "roi": [210, 470, 500, 480],
                 "threshold": 0.3
             },
             {
@@ -182,6 +216,7 @@
         ],
         "action": "Click",
         "target": true,
+        "target_offset": [24, 6, -48, -12],
         "max_hit": 1,
         "rate_limit": 1000,
         "timeout": 15000,
@@ -194,6 +229,8 @@
         ]
     },
     "QJNN_SigninRewardFlow": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "recognition": "DirectHit",
         "action": "DoNothing",
         "max_hit": 13,
@@ -204,7 +241,8 @@
             "QJNN_RewardSuitShowcase",
             "QJNN_RewardClothesScreen",
             "QJNN_SigninScreenAfterClaim",
-            "QJNN_SigninRewardHome"
+            "QJNN_SigninRewardHome",
+            "QJNN_SigninClaimRetry"
         ],
         "on_error": [
             "QJNN_SigninFailure"
@@ -213,7 +251,25 @@
             "Node.Action.Starting": "识别签到领取后的当前奖励状态；未知页面不会执行点击。"
         }
     },
+    "QJNN_SigninClaimRetry": {
+        "recognition": "Custom",
+        "custom_recognition": "qjnn_signin_state",
+        "custom_recognition_param": {"state": "CLAIMABLE"},
+        "action": "Click",
+        "target": true,
+        "target_offset": [24, 6, -48, -12],
+        "max_hit": 1,
+        "post_delay": 1200,
+        "timeout": 5000,
+        "next": ["QJNN_SigninRewardFlow"],
+        "on_error": ["QJNN_SigninFailure"],
+        "focus": {
+            "Node.Action.Starting": "重新确认月签到页仍有免费领取按钮；仅在按钮中央安全区重试一次。"
+        }
+    },
     "QJNN_RewardSuitShowcase": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "recognition": "Custom",
         "custom_recognition": "qjnn_reward_suit_showcase",
         "custom_recognition_param": {
@@ -267,6 +323,8 @@
         }
     },
     "QJNN_RewardClothesScreen": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "recognition": "Custom",
         "custom_recognition": "qjnn_reward_clothes_card",
         "custom_recognition_param": {
@@ -328,6 +386,8 @@
         }
     },
     "QJNN_SigninRewardPopup": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "recognition": "OCR",
         "expected": [
             "恭喜获得",
@@ -368,6 +428,8 @@
         ]
     },
     "QJNN_SigninRewardDismissConfirm": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "recognition": "OCR",
         "expected": [
             "恭喜获得",
@@ -408,6 +470,7 @@
         ]
     },
     "QJNN_SigninScreenAfterClaim": {
+        "pre_delay": 0,
         "recognition": "Custom",
         "custom_recognition": "qjnn_signin_state",
         "custom_recognition_param": {
@@ -416,32 +479,21 @@
         "action": "DoNothing",
         "rate_limit": 1000,
         "timeout": 15000,
-        "post_delay": 800,
+        "post_delay": 0,
         "next": [
-            "QJNN_SigninScreen",
-            "QJNN_SigninClaimGone"
+            "QJNN_SigninClaimGone",
+            "QJNN_SigninScreen"
         ],
         "on_error": [
             "QJNN_SigninFailure"
         ]
     },
     "QJNN_SigninClaimGone": {
-        "recognition": "Or",
-        "any_of": [
-            {
-                "recognition": "OCR",
-                "expected": [
-                    "点击领取"
-                ],
-                "threshold": 0.3
-            },
-            {
-                "recognition": "TemplateMatch",
-                "template": "daily/signin_claim.png",
-                "threshold": 0.85
-            }
-        ],
-        "inverse": true,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "recognition": "Custom",
+        "custom_recognition": "qjnn_signin_state",
+        "custom_recognition_param": {"state": "CLAIMED"},
         "action": "DoNothing",
         "rate_limit": 1000,
         "timeout": 15000,
@@ -451,6 +503,15 @@
         "on_error": [
             "QJNN_SigninFailure"
         ]
+    },
+    "QJNN_SigninMakeupButton": {
+        "recognition": "OCR",
+        "expected": ["立即补签"],
+        "roi": [210, 470, 500, 480],
+        "threshold": 0.7,
+        "action": "DoNothing",
+        "timeout": 5000,
+        "on_error": ["QJNN_SigninFailure"]
     },
     "QJNN_SigninClose": {
         "recognition": "DirectHit",

@@ -36,7 +36,7 @@
 
 实际运行时代码还包含 setuptools 80.9.0、packaging 25.0 及其 vendored 组件，原始通知位于 licenses/build-runtime-python-20261104。保留的许可集合可包含可选组件，不能只凭存在某许可证就推定该组件已入包。
 
-13 份对应源码归档覆盖 Qt/PySide、MaaFramework 及子模块、MaaDeps/vcpkg、ZeroMQ 4.3.5 与 Eigen 3.4.1，版本、哈希和补丁位置见[完整清单](licenses/corresponding-source-manifest.json)。本版 Release 已同次提供这 13 份归档、对应源码说明/清单及独立许可附件，后续分发仍须履行适用义务。
+13 份对应源码归档覆盖 Qt/PySide、MaaFramework 及子模块、MaaDeps/vcpkg、ZeroMQ 4.3.5 与 Eigen 3.4.1，版本、哈希和补丁位置见[完整清单](licenses/corresponding-source-manifest.json)。本版 Release 将这 13 份归档及对应源码说明/清单合并为一个第三方对应源码 ZIP，原始许可随完整 Windows ZIP 提供，后续分发仍须履行适用义务。
 
 ## 游戏素材与图标
 

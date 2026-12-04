@@ -27,7 +27,7 @@ MaaAgentBinary 是 MaaFramework 的独立 Android 代理工具依赖，并非 Ma
 
 [corresponding-source-manifest.json](corresponding-source-manifest.json) 固定 13 份归档的版本、URL、SHA256 和大小，并保留已核对的 port SHA512。MaaDeps/vcpkg 归档含 ports、patches 和构建脚本；官方模型信息在 [ocr/official-models-20261104.json](ocr/official-models-20261104.json)。附加 Python 运行时原始声明保存在 `build-runtime-python-20261104/`。
 
-`tools/prepare_distribution.py` 将核验后的 13 份材料放在 Windows ZIP 旁的对应源码目录；本版 Release 已同次提供归档、说明和清单；后续分发仍须提供适用材料。提供第三方源码不代表游戏模板已获分发授权。
+`tools/prepare_distribution.py` 将核验后的 13 份材料放在 Windows ZIP 旁的对应源码目录；本版 Release 将归档、说明和清单合并为一个第三方对应源码 ZIP；后续分发仍须提供适用材料。提供第三方源码不代表游戏模板已获分发授权。
 
 ## 库替换
 

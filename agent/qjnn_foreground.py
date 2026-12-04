@@ -48,7 +48,10 @@ def focused_package(
             return None
 
         base_command = [adb_path, "-s", serial, "shell", "dumpsys"]
-        for service_args in (("activity", "activities"), ("window", "windows")):
+        # Android 15 emulator builds can crash system_server in
+        # ActivityTaskManagerService.dumpActivitiesLocked. Window focus provides
+        # the needed foreground package without invoking that unsafe dump path.
+        for service_args in (("window", "displays"), ("window",)):
             result = process_runner(
                 [*base_command, *service_args],
                 timeout=5,

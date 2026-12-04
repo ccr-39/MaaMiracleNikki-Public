@@ -228,8 +228,12 @@ class LoginPrivacyTests(unittest.TestCase):
         self.assertEqual(self.native.captures, 1)
 
     def test_normal_input_checks_only_in_memory_and_keeps_frame(self):
+        self.focus.reset_mock()
         self.assertTrue(self.guard.allow_input("post_click", self.native))
         self.assertEqual(self.native.captures, 1)
+        # One initial lookup, one after capture, one after login OCR. The
+        # initial lookup is no longer repeated by the nested capture helper.
+        self.assertEqual(self.focus.call_count, 3)
         self.wait.assert_not_called()
 
     def test_foreground_changes_during_capture_private_frame_not_returned(self):
@@ -301,6 +305,18 @@ class LoginPrivacyTests(unittest.TestCase):
             self.assertIsNone(self.wait(self.native, timeout_seconds=300, interval_seconds=1,
                                         cancelled=self.stop.is_set))
         self.assertEqual(self.native.captures, 1)
+
+    def test_loading_wait_releases_update_dialog_to_startup(self):
+        self.native.cached_image = np.zeros((1280, 720, 3), dtype=np.uint8)
+        with patch.object(privacy, "update_prompt_evidence", return_value=True):
+            self.assertEqual(self.wait(self.native, timeout_seconds=3, interval_seconds=1),
+                             "QJNN_UpdateConfirm")
+
+    def test_third_party_frame_never_runs_update_ocr(self):
+        self.native.package = QQ
+        with patch.object(privacy, "update_prompt_evidence") as recognize:
+            self.assertIsNone(self.wait(self.native, timeout_seconds=2, interval_seconds=1))
+        recognize.assert_not_called()
 
     def test_stop_between_preflight_and_business_returns_cancelled(self):
         names = []

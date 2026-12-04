@@ -10,10 +10,23 @@ from qjnn_home_navigation import HomeNavigateAction
 
 def find(items, frame, label, *, bottom=False):
     h, w = frame.shape[:2]
-    matches = [i for i in items if ''.join(i.text.split()) == label
+    def matches_label(item):
+        text = ''.join(item.text.split())
+        if label == '邮箱':
+            # Decorative strokes beside the title are read as 一 or 三.
+            # Match the same bounded title variants as QJNN_MailPageTitle.
+            return (text in ('邮箱', '一邮箱', '三邮箱')
+                    and w/6 <= item.box.x < item.box.right <= 5*w/6
+                    and h*120/1280 <= item.box.y < item.box.bottom <= h*260/1280)
+        return text == label
+    matches = [i for i in items if matches_label(i)
                and (not bottom or (.15*w <= i.box.x < i.box.right <= .85*w
                                     and .6*h <= i.box.y < i.box.bottom <= .92*h))]
-    if len(matches) != 1 or matches[0].score < .85:
+    # Decorative title strokes lower the full-frame OCR score (0.838990
+    # in a real panel). Its bounded variants are page evidence only; action
+    # controls retain the stricter threshold.
+    threshold = .8 if label == '邮箱' else .85
+    if len(matches) != 1 or matches[0].score < threshold:
         return None
     box = matches[0].box
     if not (0 <= box.x < box.right <= w and 0 <= box.y < box.bottom <= h):
@@ -25,6 +38,23 @@ def find(items, frame, label, *, bottom=False):
     if min(box.width, box.height) <= 2*inset:
         return None
     return Rect(box.x+inset, box.y+inset, box.width-2*inset, box.height-2*inset)
+
+
+def find_home_mail_entry(items, frame):
+    """HOME P2's left-side entry has different geometry from the modal title."""
+    h, w = frame.shape[:2]
+    matches = [i.box for i in items if ''.join(i.text.split()) == '邮箱'
+               and i.score >= .85
+               and 0 <= i.box.x < i.box.right <= w * .22
+               and h * .25 <= i.box.y < i.box.bottom <= h * .5]
+    if len(matches) != 1:
+        return None
+    box = matches[0]
+    inset = max(1, min(box.width, box.height) // 6)
+    if min(box.width, box.height) <= 2 * inset:
+        return None
+    return Rect(box.x + inset, box.y + inset,
+                box.width - 2 * inset, box.height - 2 * inset)
 
 
 def toast(items):
@@ -93,7 +123,7 @@ def run_friend_mail(session, *, progress=None):
         if not session.home_p2():
             print('[FriendMail] unable to confirm HOME P2; no mailbox click')
             return False
-        if not stable_click(session, lambda its, img: find(its, img, '邮箱')
+        if not stable_click(session, lambda its, img: find_home_mail_entry(its, img)
                             if session.home(img) and clear(its, img) else None):
             return False
         session.sleep(.8)

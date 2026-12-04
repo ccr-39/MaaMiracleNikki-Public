@@ -451,5 +451,41 @@
       }
     ],
     "redistribution": "unconfirmed redistribution authorization; retained in public test source and Windows package; not covered by project MIT license"
+  },
+  {
+    "path": "assets/resource/image/daily/event_pending_badge.png",
+    "size": [
+      34,
+      42
+    ],
+    "sha256": "c8467bab46497d8927706b881e3a3d26c4f19922f8ade794db902793f113f941",
+    "references": [
+      {
+        "file": "agent/qjnn_event_calendar.py",
+        "lines": [
+          48
+        ],
+        "dynamic": "badge_template(kind): cover/grid selection"
+      }
+    ],
+    "redistribution": "unconfirmed redistribution authorization; included in v0.1.2-rc.3 source and Windows package; not covered by project MIT license"
+  },
+  {
+    "path": "assets/resource/image/daily/event_calendar_pending_badge.png",
+    "size": [
+      36,
+      39
+    ],
+    "sha256": "5b3517b3e5cb14ad817f526154c33df82bcf7ce370af0bd61c32a297679bc4a3",
+    "references": [
+      {
+        "file": "agent/qjnn_event_calendar.py",
+        "lines": [
+          48
+        ],
+        "dynamic": "badge_template(kind): cover/grid selection"
+      }
+    ],
+    "redistribution": "unconfirmed redistribution authorization; included in v0.1.2-rc.3 source and Windows package; not covered by project MIT license"
   }
 ]

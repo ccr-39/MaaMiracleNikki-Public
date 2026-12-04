@@ -15,6 +15,7 @@ except ImportError:  # MaaFramework is optional for pure offline tests.
 SIGNIN_OCR_THRESHOLD = 0.3
 SIGNIN_PAGE_TEXT = "暖暖月签到"
 SIGNIN_CLAIM_TEXT = "点击领取"
+SIGNIN_MAKEUP_TEXT = "立即补签"
 SIGNIN_REWARD_TITLES = ("恭喜获得", "获得奖励")
 
 
@@ -36,6 +37,8 @@ class SigninStateDetection:
     page_item: OcrLike | None
     claim_item: OcrLike | None
     reward_item: OcrLike | None
+    makeup_item: OcrLike | None = None
+    calendar_ready: bool = False
 
 
 def _normalize_text(value: str) -> str:
@@ -61,14 +64,27 @@ def detect_signin_state(items: Sequence[OcrLike]) -> SigninStateDetection:
     page_item = _find_text(items, (SIGNIN_PAGE_TEXT,))
     claim_item = _find_text(items, (SIGNIN_CLAIM_TEXT,))
     reward_item = _find_text(items, SIGNIN_REWARD_TITLES)
+    makeup_item = _find_text(items, (SIGNIN_MAKEUP_TEXT,))
+    # The title can render before the calendar's buttons and grid. Missing
+    # "claim" on that partial frame does not prove today's reward is done.
+    # Do not use the numerous claimed-cell stamps as either targets or evidence.
+    grid_labels = sum(
+        float(getattr(i, "score", 0.0)) >= .9
+        and re.fullmatch(r'[0-9]+(?:金币|钻石|体力|星光币)', _normalize_text(i.text)) is not None
+        for i in items
+    )
+    calendar_ready = bool(claim_item or makeup_item or grid_labels >= 3)
 
     if page_item is None or reward_item is not None:
         state = SigninState.NOT_SIGNIN
     elif claim_item is not None:
         state = SigninState.CLAIMABLE
-    else:
+    elif calendar_ready:
         state = SigninState.CLAIMED
-    return SigninStateDetection(state, page_item, claim_item, reward_item)
+    else:
+        state = SigninState.NOT_SIGNIN
+    return SigninStateDetection(state, page_item, claim_item, reward_item,
+                                makeup_item, calendar_ready)
 
 
 def signin_close_target(items, frame):
@@ -83,8 +99,8 @@ def signin_close_target(items, frame):
                and re.fullmatch(r'[0-9]+(?:金币|钻石|体力|星光币)', _normalize_text(i.text))
                and i.box.center[0] >= .25*w
                and .35*h <= i.box.center[1] <= .8*h]
-    calendar_evidence = (sum(t in {'已领取', '点击领取', '立即补签'} for t in texts) >= 2
-                         or ('立即补签' in texts and len(rewards) >= 3))
+    calendar_evidence = (state.claim_item is not None or state.makeup_item is not None
+                         or len(rewards) >= 3)
     if (state.page_item is None or state.page_item.score < .9 or state.reward_item is not None
             or any(t in {'确定', '确认', '取消', '补签确认', '确认补签'} for t in texts)
             or not calendar_evidence):
@@ -93,11 +109,14 @@ def signin_close_target(items, frame):
 
 
 def classify_signin_flags(
-    *, page_present: bool, claim_present: bool, reward_present: bool
+    *, page_present: bool, claim_present: bool, reward_present: bool,
+    calendar_ready: bool = False,
 ) -> SigninState:
     if not page_present or reward_present:
         return SigninState.NOT_SIGNIN
-    return SigninState.CLAIMABLE if claim_present else SigninState.CLAIMED
+    if claim_present:
+        return SigninState.CLAIMABLE
+    return SigninState.CLAIMED if calendar_ready else SigninState.NOT_SIGNIN
 
 
 def _box_values(item: OcrLike | None) -> list[int] | None:
@@ -151,10 +170,18 @@ class SigninStateRecognition(CustomRecognition):
             claim_present = detection.claim_item is not None or bool(
                 claim_detail is not None and claim_detail.hit
             )
+            makeup_detail = None
+            if (page_present and not claim_present and detection.makeup_item is None
+                    and not detection.calendar_ready):
+                makeup_detail = context.run_recognition("QJNN_SigninMakeupButton", argv.image)
+            makeup_present = detection.makeup_item is not None or bool(
+                makeup_detail is not None and makeup_detail.hit
+            )
             state = classify_signin_flags(
                 page_present=page_present,
                 claim_present=claim_present,
                 reward_present=detection.reward_item is not None,
+                calendar_ready=detection.calendar_ready or claim_present or makeup_present,
             )
             matched = state is expected_state
             target = (
@@ -184,6 +211,8 @@ class SigninStateRecognition(CustomRecognition):
                     "page_box": _box_values(detection.page_item),
                     "claim_box": _box_values(detection.claim_item),
                     "reward_box": _box_values(detection.reward_item),
+                    "makeup_present": makeup_present,
+                    "calendar_ready": detection.calendar_ready or claim_present or makeup_present,
                 },
             )
         except Exception as exc:

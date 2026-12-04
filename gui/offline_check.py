@@ -20,6 +20,9 @@ def verify(window):
     for path in (RESOURCE_ROOT / "agent").glob("*.py"):
         if path.stem not in {"main", "qjnn_action", "qjnn_recognition"}:
             importlib.import_module(path.stem)
+    from qjnn_event_calendar import badge_template
+    assert badge_template().shape == (42, 34, 3), "Event calendar badge unavailable"
+    assert badge_template('grid').shape == (39, 36, 3), "Event calendar grid badge unavailable"
     from maa.resource import Resource
     from maa.tasker import Tasker
     Tasker.set_log_dir(DATA_ROOT / "logs/framework")

@@ -3,6 +3,8 @@ from __future__ import annotations
 from app_paths import DATA_ROOT
 
 import math
+import cv2
+import numpy as np
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
@@ -774,6 +776,30 @@ def _open_visit_menu(session, *, detector_kwargs, capture, log):
     return None
 
 
+def _room_view(frame):
+    """Furniture/floor only; exclude toolbar, counters and visiting controls."""
+    if frame is None or not getattr(frame, "size", 0):
+        return None
+    h, w = frame.shape[:2]
+    return cv2.resize(frame[round(h*.25):round(h*.85), round(w*.18):round(w*.82)], (64, 64)).astype(np.float32)
+
+
+def _room_view_changed(before, after):
+    if before is None or after is None:
+        return False
+    difference = np.abs(before - after).mean(axis=2)
+    return float(difference.mean()) > 30 and float((difference > 30).mean()) > .45
+
+
+def _visited_room_name(items, frame):
+    """Read only the centered room name, excluding balances and room controls."""
+    h, w = frame.shape[:2]
+    names = [i for i in items if i.score >= .9 and _normalize(i.text)
+             and w * .30 <= i.box.x < i.box.right <= w * .70
+             and h * .032 <= i.box.y < i.box.bottom <= h * .065]
+    return _normalize(names[0].text) if len(names) == 1 else None
+
+
 def _wait_for_effective_visit(
     session: RandomVisitSession,
     *,
@@ -786,6 +812,8 @@ def _wait_for_effective_visit(
     deadline: float | None = None,
     loading_miss_trace_enabled: bool = False,
     loading_miss_trace_writer: LoadingTraceWriter | None = None,
+    source_frame=None,
+    source_items=(),
 ) -> tuple[RandomVisitSnapshot | None, str]:
     """Observe one pending click until a conservatively stable visited room."""
     if pending_started_at is None:
@@ -807,6 +835,13 @@ def _wait_for_effective_visit(
         math.ceil(remaining_timeout / observation_interval),
     )
     loading_seen = False
+    source_view = _room_view(source_frame)
+    source_name = _visited_room_name(source_items, source_frame) if source_frame is not None else None
+    candidate_name = None
+    stable_name = None
+    stable_view = None
+    candidate_view = None
+    changed_view_frames = 0
     transition_started = False
     phase = RandomVisitTransitionPhase.CLICKED_PENDING
     transition_miss_frames = 0
@@ -899,6 +934,31 @@ def _wait_for_effective_visit(
                 "transition_started=True"
             )
         settled_visiting = stable_visiting and not loading_on_frame
+        room_name = _visited_room_name(last_items, last_frame)
+
+        # A cached/fast room hop can finish before the first OCR completes.
+        # Require a large room-interior change plus three stable new frames;
+        # unchanged rooms, transient outfits and counters cannot confirm it.
+        if not menu_source and not transition_started and settled_visiting:
+            view = _room_view(last_frame)
+            name_changed = source_name is not None and room_name is not None and source_name != room_name
+            if name_changed or _room_view_changed(source_view, view):
+                if (candidate_view is not None and candidate_name == room_name
+                        and float(np.abs(view - candidate_view).mean()) < 12):
+                    changed_view_frames += 1
+                else:
+                    changed_view_frames = 1
+                candidate_view = view
+                candidate_name = room_name
+                if changed_view_frames >= RANDOM_VISIT_STABLE_ROOM_FRAMES:
+                    transition_started = True
+                    log("[HomeRandomVisit] transition_started by stable changed room name/interior")
+            else:
+                candidate_view = None
+                changed_view_frames = 0
+        elif not transition_started:
+            candidate_view = None
+            changed_view_frames = 0
 
         if menu_source and settled_visiting:
             # Entering visit mode is navigation, not one of the five room hops.
@@ -908,6 +968,15 @@ def _wait_for_effective_visit(
             phase = RandomVisitTransitionPhase.SETTLING
             if settled_visiting:
                 now = session.monotonic()
+                view = _room_view(last_frame)
+                if stable_frames and (room_name != stable_name or
+                        stable_view is not None and view is not None
+                        and float(np.abs(view - stable_view).mean()) >= 12):
+                    log("[HomeRandomVisit] room name/interior still changing; stable counter reset")
+                    stable_frames = 0
+                    stable_started_at = None
+                stable_name = room_name
+                stable_view = view
                 if stable_frames == 0:
                     stable_started_at = now
                 stable_frames += 1
@@ -1279,6 +1348,8 @@ def run_home_random_visit(
             deadline=pending_deadline,
             loading_miss_trace_enabled=loading_miss_trace_enabled,
             loading_miss_trace_writer=loading_miss_trace_writer,
+            source_frame=snapshot.frame,
+            source_items=snapshot.items,
         )
         if completed is None:
             return RandomVisitResult(False, start_state, successful_visits, reason)
@@ -1383,6 +1454,48 @@ def run_home_random_visit(
     )
 
 
+def prepare_own_room(session, *, capture=None, log=print):
+    """Leave a previous invocation's visited room before own-room business."""
+    detector_kwargs = {}
+    for attempt in range(RANDOM_VISIT_RETURN_ATTEMPTS + 1):
+        frame = session.capture_frame()
+        items = list(session.recognize_text(frame))
+        snapshot = detect_random_visit_state(items, frame)
+        if snapshot is None or snapshot.state is not RandomVisitState.VISITING_ROOM:
+            # Initial non-visiting states are handled by LifeBits' own detector.
+            if attempt == 0:
+                return True
+            if snapshot is not None and snapshot.state in {
+                RandomVisitState.ROOM_MAIN, RandomVisitState.HOME_P1,
+                RandomVisitState.HOME_P2, RandomVisitState.HOME_P3,
+            }:
+                log("[HomeLifeBits] previous visiting room exited; own-room entry can resume")
+                return True
+            _diagnose("QJNN_HomeLifeBitsVisitReturnUnknown", frame, items, capture=capture, log=log)
+            return False
+        if attempt == RANDOM_VISIT_RETURN_ATTEMPTS:
+            break
+        # This is navigation only: no visit token or completed count changes.
+        log("[HomeLifeBits] restart inside visited room; returning before life bits")
+        wait_before_home_room_click(session, action="resume_return_own_room", log=log)
+        fresh = session.capture_frame()
+        fresh_items = list(session.recognize_text(fresh))
+        current = detect_random_visit_state(fresh_items, fresh)
+        if current is None or current.state is not RandomVisitState.VISITING_ROOM:
+            continue
+        if not _click_once(session, current.back_target, action="resume_return_own_room",
+                           pre_click_delay=False, log=log):
+            return False
+        session.sleep(HOME_ROOM_TRANSITION_WAIT_SECONDS)
+        observed = _observe_state(session, allowed=set(RandomVisitState),
+            capture=capture, failure_state="QJNN_HomeLifeBitsVisitReturnUnknown",
+            detector_kwargs=detector_kwargs, log=log)
+        if observed is None:
+            return False
+    _diagnose("QJNN_HomeLifeBitsVisitReturnFailed", frame, items, capture=capture, log=log)
+    return False
+
+
 def _finish_from_own_room(session, returned, successful_visits, start_state, *,
                           exit_to_home, home_page_detector, detector_kwargs, capture, log):
     if not exit_to_home:
@@ -1415,12 +1528,17 @@ def _finish_from_own_room(session, returned, successful_visits, start_state, *,
 
 
 class HomeRandomVisitAction(CustomAction):
+    def __init__(self, run_state=None):
+        super().__init__()
+        self._run_state = run_state
+
     def run(self, context, argv) -> bool:
         session = None
         capture = DiagnosticFrameStore(HOME_RANDOM_VISIT_DIAGNOSTIC_DIR)
         try:
             session = _make_runtime_session(context)
-            progress = HomeTaskProgress()
+            from qjnn_run_state import run_record
+            progress = HomeTaskProgress(run_record(self._run_state, "home_daily_state.json"))
             self.allow_back_to_home_recovery = True
             result = run_home_random_visit(session, capture=capture.capture, progress=progress)
             self.allow_back_to_home_recovery = not progress.visit_pending

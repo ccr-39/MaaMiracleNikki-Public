@@ -12,7 +12,7 @@ from qjnn_alliance_commission import Rect
 from qjnn_common_popup import _make_runtime_session, poll_target_with_common_popups
 from qjnn_diagnostic import DiagnosticFrameStore
 from qjnn_dreamweaver_commission import CustomAction, _wait_before_click
-from qjnn_reward import common_reward_target, drain_common_rewards, has_common_reward_title
+from qjnn_reward import attach_reward_recognition, common_reward_target, drain_common_rewards, has_common_reward_title
 from qjnn_world_tour import _find, scaled_rect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -169,15 +169,7 @@ class DailyTaskClaimAction(CustomAction):
         try:
             session = _make_runtime_session(context)
 
-            def recognize_node(name, frame):
-                detail = context.run_recognition(name, frame)
-                if detail is None or not detail.hit or detail.best_result is None:
-                    return None
-                box = detail.best_result.box
-                values = ((box.x, box.y, box.w, box.h) if hasattr(box, "w") else list(box)[:4])
-                return Rect(*map(int, values))
-
-            session.recognize_node = recognize_node
+            attach_reward_recognition(context, session)
             return run_daily_task_claim(session).success
         except Exception as exc:
             print(f"[DailyTaskClaim] SafeStop: {exc}")

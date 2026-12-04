@@ -23,6 +23,7 @@ from qjnn_run_state import RunRecord, run_record
 from qjnn_home_navigation import navigate_home_page
 from qjnn_home_random_visit import home_random_visit_loading_classifier
 from qjnn_reward import detect_reward_clothes_card, rect_contains, rects_intersect
+from qjnn_touch import deliberate_tap
 
 try:
     from maa.custom_action import CustomAction
@@ -287,7 +288,7 @@ def detect_mystery_paid_status(
 
 
 def detect_mystery_remaining_purchase_count(
-    items: Sequence[OcrItem], frame
+    items: Sequence[OcrItem], frame, *, allow_suffix: bool = True
 ) -> tuple[int, Rect] | None:
     """Parse only the labelled remaining-purchase line in its narrow ROI."""
     roi = _scaled_rect(MYSTERY_REMAINING_PURCHASE_ROI, frame)
@@ -304,6 +305,8 @@ def detect_mystery_remaining_purchase_count(
     combined = "".join(normalize_mystery_text(item.text) for item in ordered)
     match = pattern.fullmatch(combined)
     if match is None or not ordered:
+        if not allow_suffix:
+            return None
         # A clothing-progress toast can cover the left half of this label.
         # Accept only its labelled right-hand suffix on a confirmed paid
         # Mystery Pavilion page; bare digits and unrelated counters never pass.
@@ -750,6 +753,9 @@ def click_left_buy_one_safe(
             required_remaining_count is not None
             and state.remaining_count != required_remaining_count
         )
+        or (MysteryState.PAID_3000 in allowed_states and pavilion == "mystery"
+            and detect_mystery_remaining_purchase_count(
+                items, frame, allow_suffix=False) is None)
     ):
         log_mystery_failure(
             f"{pavilion}_buy_gate",
@@ -1060,12 +1066,33 @@ def _wait_paid_buy_ready(session, current, *, log):
     """
     stable_since = None
     previous_box = None
+    toast_dismissed = False
+    wait_started = session.monotonic()
 
     def ready(items, frame):
-        nonlocal stable_since, previous_box
+        nonlocal stable_since, previous_box, toast_dismissed
         state = detect_mystery_pavilion_state(items, frame)
+        # The clothing-progress toast can intercept input while the unchanged
+        # buy button and counter suffix remain readable underneath. A suffix is
+        # useful to reconcile progress, but never proves readiness to purchase.
+        full_count = detect_mystery_remaining_purchase_count(items, frame, allow_suffix=False)
+        if (not toast_dismissed and session.monotonic() - wait_started >= 5
+                and state is not None
+                and state.state is MysteryState.PAID_3000
+                and state.remaining_count == current.remaining_count
+                and full_count is None
+                and _clothing_progress_toast(items, frame)):
+            # Some versions keep this hint open until a neutral tap. Never tap
+            # its covered purchase row. A central artwork tap only dismisses
+            # the hint; the full counter and settled page must then reappear.
+            toast_dismissed = True
+            _click_fixed_safe_rect(session, frame, REWARD_SAFE_RECT,
+                                  label="clothing progress hint dismiss", log=log)
+            stable_since, previous_box = None, None
+            return None
         if (state is None or state.state is not MysteryState.PAID_3000
                 or state.remaining_count != current.remaining_count
+                or full_count is None or full_count[0] != current.remaining_count
                 or home_random_visit_loading_classifier(items, frame)):
             stable_since, previous_box = None, None
             return None
@@ -1081,6 +1108,20 @@ def _wait_paid_buy_ready(session, current, *, log):
     log("[MysteryHouse] waiting for settled paid button/count before input")
     return _poll(session, ready, timeout=PAGE_TIMEOUT_SECONDS,
                  stage="paid_button_not_settled", log=log)
+
+
+def _clothing_progress_toast(items, frame):
+    """Identify the small named clothing-progress hint above the draw row."""
+    h, w = frame.shape[:2]
+    names = [i for i in items if i.score >= .9
+             and .40*w <= i.box.center[0] <= .60*w
+             and .835*h <= i.box.center[1] <= .87*h
+             and re.fullmatch(r'[\u4e00-\u9fff·]{2,12}', normalize_mystery_text(i.text))]
+    counts = [i for i in items if i.score >= .9
+              and .32*w <= i.box.center[0] <= .43*w
+              and .87*h <= i.box.center[1] <= .90*h
+              and re.fullmatch(r'[0-9]{1,2}/[0-9]{1,2}', normalize_mystery_text(i.text))]
+    return len(names) == len(counts) == 1 and not detect_reward_surface(frame, items)
 
 
 def _perform_paid_draw(
@@ -1623,10 +1664,7 @@ def _make_runtime_session(context):
 
         @staticmethod
         def click(x: int, y: int) -> None:
-            job = controller.post_click(x, y)
-            job.wait()
-            if hasattr(job, "succeeded") and not job.succeeded:
-                raise RuntimeError(f"谜之屋点击失败：({x}, {y})")
+            deliberate_tap(controller, x, y)
 
         sleep = staticmethod(time.sleep)
         monotonic = staticmethod(time.monotonic)

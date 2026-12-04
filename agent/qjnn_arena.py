@@ -63,10 +63,9 @@ ARENA_PAGE_TIMEOUT_SECONDS = 20.0
 ARENA_LOADING_TIMEOUT_SECONDS = 20.0
 ARENA_COUNT_REFRESH_TIMEOUT_SECONDS = 8.0
 ARENA_HOME_RETURN_TIMEOUT_SECONDS = 12.0
-ARENA_MAX_BATTLES = 5
 ARENA_MAX_REWARD_DISMISSES = 4
-ARENA_PRE_CLICK_DELAY_MIN = 0.6
-ARENA_PRE_CLICK_DELAY_MAX = 0.9
+ARENA_PRE_CLICK_DELAY_MIN = 0.5
+ARENA_PRE_CLICK_DELAY_MAX = 0.7
 
 
 def _wait_before_click(
@@ -161,7 +160,7 @@ def find_arena_entry(items: list[OcrItem], frame) -> Rect | None:
 def parse_arena_remaining(items: list[OcrItem], frame) -> int | None:
     height, width = frame.shape[:2]
     roi = _scaled_rect(ARENA_REMAINING_ROI, width, height)
-    pattern = re.compile(r"今日剩余次数:?([0-5])/5")
+    pattern = re.compile(r"今日剩余次数:?([0-9]+)/[0-9]+(?!\d)")
     candidates = [
         item
         for item in _confident_items(items)
@@ -201,7 +200,8 @@ def find_arena_home(items: list[OcrItem], frame) -> ArenaHomeState | None:
 
 def find_quick_finish(items: list[OcrItem], frame) -> Rect | None:
     if detect_common_safe_popup(frame, items).kind in {
-            CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE, CommonPopupKind.SKILL_UNLOCK}:
+            CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM,
+            CommonPopupKind.NOTICE_OUTSIDE, CommonPopupKind.SKILL_UNLOCK}:
         return None
     height, width = frame.shape[:2]
     return find_text_box(
@@ -605,7 +605,7 @@ def _exit_arena_from_confirmed_home(
     log: Callable[[str], None],
 ) -> ArenaResult:
     if home.remaining != 0:
-        log(f"Arena exit refused: remaining is {home.remaining}/5, not 0/5")
+        log(f"Arena exit refused: remaining is {home.remaining}, not zero")
         return ArenaResult(False, home.remaining, battles, "arena_not_done")
 
     if capture is not None:
@@ -686,7 +686,7 @@ def run_arena_exit(
         log("Arena exit refused: current screen is not ArenaHome")
         return ArenaResult(False, None, 0, "arena_home_not_found")
     if home.remaining != 0:
-        log(f"Arena exit refused: remaining is {home.remaining}/5, not 0/5")
+        log(f"Arena exit refused: remaining is {home.remaining}, not zero")
         return ArenaResult(False, home.remaining, 0, "arena_not_done")
     return _exit_arena_from_confirmed_home(
         session,
@@ -798,9 +798,11 @@ def run_arena_daily(
         home_frame, home = decreased
         battles = 1
 
-    log(f"[Arena] remaining: {home.remaining}/5")
+    log(f"[Arena] remaining: {home.remaining}")
 
-    while home.remaining > 0 and battles < ARENA_MAX_BATTLES:
+    # Every completed battle must reduce this nonnegative counter. Its
+    # initial value bounds the run without assuming a five/ten-attempt quota.
+    while home.remaining > 0:
         remaining_before = home.remaining
         if capture is not None:
             capture("QJNN_ArenaHomeActive", home_frame)
@@ -837,11 +839,7 @@ def run_arena_daily(
             return ArenaResult(False, remaining_before, battles + 1, "count_not_decreased")
         home_frame, home = decreased
         battles += 1
-        log(f"[Arena] remaining: {home.remaining}/5")
-
-    if home.remaining > 0:
-        log("Arena battle loop exceeded the hard limit")
-        return ArenaResult(False, home.remaining, battles, "max_battles")
+        log(f"[Arena] remaining: {home.remaining}")
 
     return _exit_arena_from_confirmed_home(
         session,

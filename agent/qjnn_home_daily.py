@@ -149,14 +149,18 @@ def run_home_daily(
 
 
 class HomeDailyAction(CustomAction):
+    def __init__(self, run_state=None):
+        super().__init__()
+        self._run_state = run_state
+
     def run(self, context, argv) -> bool:
         session = None
         progress = None
         capture = DiagnosticFrameStore(HOME_DAILY_DIAGNOSTIC_DIR)
         try:
             session = _make_runtime_session(context)
-            # Each action invocation may belong to a different game account.
-            progress = HomeTaskProgress()
+            from qjnn_run_state import run_record
+            progress = HomeTaskProgress(run_record(self._run_state, "home_daily_state.json"))
             self.allow_back_to_home_recovery = True
             result = run_home_daily(session, capture=capture.capture, progress=progress)
             self.allow_back_to_home_recovery = not progress.visit_pending

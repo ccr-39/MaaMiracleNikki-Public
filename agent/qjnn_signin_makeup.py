@@ -182,8 +182,11 @@ def _grid_price_rect(frame, button):
     if not (.25*w <= b.center[0] <= .98*w and .35*h <= b.center[1] <= .8*h):
         return None
     left = max(0, b.x-b.width//4)
-    return Rect(left, b.bottom, min(w-left, max(1, round(b.width*1.5))),
-                min(h-b.bottom, max(1, round(b.height*1.5))))
+    # The amount can overlap the button's OCR box by a few pixels. Include
+    # its full top edge so local OCR does not see a clipped 50 as 850/-50.
+    top = max(0, b.bottom-b.height//3)
+    return Rect(left, top, min(w-left, max(1, round(b.width*1.5))),
+                min(h-top, max(1, round(b.height*1.5)+b.bottom-top)))
 
 
 def grid_quote(items, frame, button):
@@ -195,7 +198,7 @@ def grid_quote(items, frame, button):
     free=[i for i in candidates if _text(i) in {'免费','免费补签','补签免费'}]
     # The tiny diamond glyph can itself be OCR'd as a low-confidence digit.
     # Require a confident amount and independently verify the currency image.
-    numbers=[i for i in candidates if i.score >= MIN_SCORE and re.fullmatch('[0-9]+',_text(i))]
+    numbers=[i for i in candidates if i.score >= MIN_SCORE and re.fullmatch(r'[-−]?[0-9]+',_text(i))]
     if free:
         return 0 if len(free)==1 and free[0].score>=MIN_SCORE and not numbers else None
     if len(numbers)!=1 or numbers[0].score<MIN_SCORE:return None
@@ -212,7 +215,9 @@ def grid_quote(items, frame, button):
         return image[:, :, 2].astype(np.float32) - image[:, :, 1].astype(np.float32)
     score=max(score,cv2.minMaxLoc(cv2.matchTemplate(pink_contrast(crop),
         pink_contrast(template),cv2.TM_CCOEFF_NORMED))[1])
-    return int(_text(numbers[0])) if score>=.90 else None
+    # The small diamond immediately before the amount is sometimes read as a
+    # dash. Currency identity still comes from the independent image match.
+    return int(_text(numbers[0]).lstrip('-−')) if score>=.90 else None
 
 
 def read_local_grid_quote(session, items, frame, button):
@@ -222,11 +227,29 @@ def read_local_grid_quote(session, items, frame, button):
         return None
     # Do not replace conflicting confident totals or bypass a missing currency
     # glyph. Local OCR is only for a missing/low-confidence amount.
-    if any(i.score >= MIN_SCORE and re.fullmatch('[0-9]+', _text(i))
+    if any(i.score >= MIN_SCORE and re.fullmatch(r'[-−]?[0-9]+', _text(i))
            and price.x <= i.box.center[0] <= price.right
            and price.y <= i.box.center[1] <= price.bottom for i in items):
         return None
     crop = frame[price.y:price.bottom, price.x:price.right]
+    template = cv2.imdecode(np.fromfile(str(DIAMOND_TEMPLATE), np.uint8), cv2.IMREAD_COLOR)
+    if template is None:
+        return None
+    template = cv2.resize(template, None, fx=frame.shape[1]/720, fy=frame.shape[1]/720)
+    if crop.shape[0] < template.shape[0] or crop.shape[1] < template.shape[1]:
+        return None
+    def contrast(image):
+        return image[:,:,2].astype(np.float32)-image[:,:,1].astype(np.float32)
+    _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(
+        contrast(crop), contrast(template), cv2.TM_CCOEFF_NORMED))
+    if score < .9:
+        return None
+    # Exclude the verified currency icon from OCR: its facets can be read as
+    # an extra digit even when the real amount itself is perfectly legible.
+    x = price.x + position[0] + template.shape[1]
+    y = max(price.y, price.y + position[1] - 3)
+    bottom = min(price.bottom, price.y + position[1] + template.shape[0] + 3)
+    crop = frame[y:bottom, x:price.right]
     values = []
     for scale in (3, 4):
         image = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
@@ -236,8 +259,8 @@ def read_local_grid_quote(session, items, frame, button):
             if (box.x < 0 or box.y < 0 or box.width <= 0 or box.height <= 0
                     or box.right > image.shape[1] or box.bottom > image.shape[0]):
                 continue
-            mapped.append(OcrItem(item.text, Rect(price.x + round(box.x/scale),
-                price.y + round(box.y/scale), max(1, round(box.width/scale)),
+            mapped.append(OcrItem(item.text, Rect(x + round(box.x/scale),
+                y + round(box.y/scale), max(1, round(box.width/scale)),
                 max(1, round(box.height/scale))), item.score))
         value = grid_quote(mapped, frame, button)
         if value is None:
@@ -280,10 +303,7 @@ def detect_surface(items, frame, *, home=False):
         body = [i for i in items if .15*w <= i.box.center[0] <= .85*w
                 and .25*h <= i.box.center[1] < min(confirm[0].box.y, cancel.box.y)]
         quote = read_quote(body)
-        claimed = tuple(i.box for i in items if _text(i) == '已领取' and i.score >= MIN_SCORE
-                        and .25*w <= i.box.center[0] and .35*h <= i.box.center[1] <= .8*h)
-        return (Surface("confirm", count=read_signed_count(items), diamonds=quote, target=target,
-                        claimed=claimed)
+        return (Surface("confirm", count=read_signed_count(items), diamonds=quote, target=target)
                 if quote is not None else Surface("unknown"))
     # The calendar itself is a large light card, reported as UNKNOWN by the
     # generic popup detector. Its owned OCR state below must take precedence.
@@ -298,20 +318,17 @@ def detect_surface(items, frame, *, home=False):
         if button is None and any("补签" in t and "立即" in t for t in texts):
             return Surface("unknown")
         count=read_signed_count(items)
-        claimed=tuple(i.box for i in items if _text(i)=='已领取' and i.score>=MIN_SCORE
-                      and .25*frame.shape[1]<=i.box.center[0] and .35*frame.shape[0]<=i.box.center[1]<=.8*frame.shape[0])
         rewards=[i for i in items if i.score>=MIN_SCORE and re.fullmatch(r'[0-9]+(?:金币|钻石|体力|星光币)',_text(i))
                  and i.box.center[0]>=.25*frame.shape[1] and .35*frame.shape[0]<=i.box.center[1]<=.8*frame.shape[0]]
-        grid=count is None and len(claimed)>=1 and len(rewards)>=3
-        if count is None and not claimed and signin_close_target(items, frame) is not None:
-            # The next monthly calendar may appear after finishing 30 days.
-            # Close it normally; no prior claimed cell proves a makeup target.
+        grid=count is None and button is not None and len(rewards)>=3
+        if button is None and count is None and signin_close_target(items, frame) is not None:
+            # Settled calendar without a makeup action: close without payment.
             return Surface("page", new_calendar=True)
         fee=read_quote(items)
         if grid and button is not None:
             fee=grid_quote(items,frame,button)
         return Surface("page", count, fee, _rect(button, frame) if button is not None else None,
-                       grid,claimed)
+                       grid)
     if home and not any("补签" in t or "确定" in t or "确认" in t for t in texts):
         button = _unique(items, "签到")
         return Surface("home", target=_rect(button, frame) if button is not None else None)
@@ -454,9 +471,14 @@ def _grid_progress(before, after, fee, reward_confirmed):
     if after.new_calendar:
         return True
     if after.target is None:
-        return bool(after.claimed)
-    return (after.diamonds is not None and after.diamonds >= fee
-            and (after.diamonds > fee or len(after.claimed) > len(before.claimed)))
+        return True
+    # A confirmed reward must advance the actionable makeup cell, not a stamp
+    # count. Never resubmit the same cell even if the fee is still selected.
+    if before.target is None:
+        return after.diamonds is not None and after.diamonds >= fee
+    same_cell = (abs(after.target.center[0] - before.target.center[0]) <= before.target.width * .6
+                 and abs(after.target.center[1] - before.target.center[1]) <= before.target.height * 1.5)
+    return not same_cell and after.diamonds is not None and after.diamonds >= fee
 
 
 def _claim_makeup(session, surface, record, log):
@@ -489,15 +511,9 @@ def _claim_makeup(session, surface, record, log):
     if after is None or after.kind != "page":
         return None
     if surface.grid:
-        target = surface.target
-        def same_cell(box):
-            return (abs(box.center[0] - target.center[0]) <= target.width * .6
-                    and abs(box.center[1] - target.center[1]) <= target.height * 1.5)
-        if (not _grid_progress(surface, after, fee, reward_confirmed)
-                or (not after.new_calendar and (not any(same_cell(b) for b in after.claimed)
-                    or (after.target is not None and same_cell(after.target))))):
+        if not _grid_progress(surface, after, fee, reward_confirmed):
             log(f"[SigninMakeup] 补签结果未通过校验：费用={fee}，"
-                f"已领取格={len(surface.claimed)}->{len(after.claimed)}，下一档={after.diamonds}，"
+                f"下一档={after.diamonds}，"
                 f"奖励已确认={reward_confirmed}；停止，不重复提交。")
             return None
     elif after.count != before + 1:

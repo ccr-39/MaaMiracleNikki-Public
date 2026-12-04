@@ -51,6 +51,7 @@ COMMON_POPUP_RUNTIME_EXEMPT_NODES = frozenset(
 RUNTIME_CUSTOM_RECOGNITION_NAMES = frozenset(
     {
         "qjnn_home_any_page",
+        "qjnn_home_theme_needed",
         "qjnn_package_foreground",
         "qjnn_private_login_foreground",
         "qjnn_login_screen",
@@ -65,6 +66,7 @@ RUNTIME_CUSTOM_RECOGNITION_NAMES = frozenset(
 )
 RUNTIME_CUSTOM_ACTION_NAMES = frozenset(
     {
+        "qjnn_home_theme_recovery",
         "qjnn_save_signin_failure",
         "qjnn_signin_makeup_once",
         "qjnn_limited_signin",
@@ -369,6 +371,7 @@ def register_local_extensions(
     from qjnn_privacy import PrivateLoginForegroundRecognition, PrivateLoginWaitAction
     from qjnn_login import LoginScreenRecognition
     from qjnn_startup_update import StartupUpdateWaitAction
+    from qjnn_home_theme import HomeThemeNeededRecognition, HomeThemeRecoveryAction
     from qjnn_reward import MailRewardAction, RewardClothesRecognition, RewardSuitShowcaseRecognition
     from qjnn_signin import SigninStateRecognition
     from qjnn_friend_mail import FriendMailAction
@@ -453,6 +456,10 @@ def register_local_extensions(
     startup_update_action_registered = resource.register_custom_action(
         "qjnn_startup_update_wait", StartupUpdateWaitAction()
     )
+    theme_action_registered = resource.register_custom_action(
+        "qjnn_home_theme_recovery", HomeThemeRecoveryAction())
+    theme_recognition_registered = resource.register_custom_recognition(
+        "qjnn_home_theme_needed", HomeThemeNeededRecognition())
     home_navigate_action_registered = resource.register_custom_action(
         "qjnn_home_navigate", HomeNavigateAction()
     )
@@ -460,13 +467,13 @@ def register_local_extensions(
         "qjnn_home_to_p3", HomeNavigateAction()
     )
     home_daily_action_registered = resource.register_custom_action(
-        "qjnn_home_daily", HomeDailyAction()
+        "qjnn_home_daily", HomeDailyAction(run_state)
     )
     home_life_bits_action_registered = resource.register_custom_action(
         "qjnn_home_life_bits", HomeLifeBitsAction()
     )
     home_random_visit_action_registered = resource.register_custom_action(
-        "qjnn_home_random_visit", HomeRandomVisitAction()
+        "qjnn_home_random_visit", HomeRandomVisitAction(run_state)
     )
     alliance_commission_action_registered = resource.register_custom_action(
         "qjnn_alliance_commission", AllianceCommissionAction(alliance_capture)
@@ -593,6 +600,8 @@ def register_local_extensions(
         and mail_action_registered
         and private_login_action_registered
         and startup_update_action_registered
+        and theme_action_registered
+        and theme_recognition_registered
         and home_navigate_action_registered
         and home_to_p3_action_registered
         and home_daily_action_registered
@@ -864,14 +873,44 @@ class TaskRuntime:
     def execute(self, task_name: str, *, stop_event: Event | None = None, task_options=None) -> int:
         if self.tasker is None:
             raise RuntimeError("运行环境尚未初始化或已经释放")
-        try:
-            if not self._privacy_ready(stop_event):
-                return 1
-        except TaskRunStopped:
-            return 130
-        return _run_pipeline(self.tasker, task_name, stop_event=stop_event,
-                             recovery_runtime=vars(self.resource).get("_back_to_home_runtime")
-                             if self.resource is not None else None, task_options=task_options)
+        from qjnn_crash_recovery import execute_with_crash_recovery
+        from qjnn_foreground import focused_package, launcher_package
+
+        def cancelled():
+            return bool(stop_event is not None and stop_event.is_set())
+
+        def run_once(entry, options=None):
+            try:
+                if not self._privacy_ready(stop_event):
+                    return 1
+                return _run_pipeline(self.tasker, entry, stop_event=stop_event,
+                    recovery_runtime=vars(self.resource).get("_back_to_home_runtime")
+                    if self.resource is not None else None, task_options=options)
+            except TaskRunStopped:
+                return 130
+
+        def reconnect():
+            if cancelled():
+                return False
+            # Reconnect native screenshot/input services after Android restarts,
+            # retaining this Tasker, GUI log sinks and the queue's RunState.
+            job = self.controller.post_connection().wait()
+            if not job.succeeded:
+                return False
+            self.controller.input_uncertain = False
+            return True
+
+        def on_restarted():
+            if self._run_state is not None:
+                from qjnn_home_progress import HomeTaskProgress
+                HomeTaskProgress(self._run_state.record("home_daily_state.json")).after_app_restart()
+
+        return execute_with_crash_recovery(task_name,
+            run_task=lambda: run_once(task_name, task_options),
+            start_game=lambda: run_once("QJNN_StartAndEnterHome"),
+            reconnect=reconnect, foreground=lambda: focused_package(self.controller),
+            launcher=lambda: launcher_package(self.controller),
+            on_restarted=on_restarted, cancelled=cancelled)
 
     def _privacy_ready(self, stop_event):
         if stop_event is not None:
@@ -967,6 +1006,13 @@ def build_task_options_override(task_name, task_options):
         return {}
     if not isinstance(task_options, dict):
         raise ValueError("任务设置必须为对象")
+    if task_name == "QJNN_StartAndEnterHome":
+        limited = task_options.get('limited_event', False)
+        if type(limited) is not bool:
+            raise ValueError("限时活动签到设置必须为布尔值")
+        return ({'QJNN_StartupActivityDismiss': {
+            'custom_action_param': {'enabled': True, 'startup_popup': True}}}
+            if limited else {})
     if task_name == "QJNN_AllianceDaily":
         allow = task_options.get("library_three", False)
         if type(allow) is not bool:
@@ -1000,18 +1046,21 @@ def build_task_options_override(task_name, task_options):
             "QJNN_SigninClaimGone": {"next": ["QJNN_MakeupOnce"]},
             "QJNN_MakeupOnce": {"custom_action_param": params},
         } if allow else {}
-        if limited and task_name == "QJNN_Signin":
+        if limited:
             signin_nodes = json.loads((RESOURCE_DIR / 'pipeline/30_signin.json').read_text(encoding='utf-8'))
             for entry in ('QJNN_Signin', 'QJNN_SigninRewardFlow'):
                 override[entry] = {'next': ['QJNN_LimitedSigninResume', *signin_nodes[entry]['next']]}
             override.update({
-                "QJNN_SigninCompletedBadgeAbsent": {"next": ["QJNN_LimitedSignin"]},
-                "QJNN_SigninSkip": {"next": ["QJNN_LimitedSignin"]},
-                "QJNN_LimitedSignin": {"custom_action_param": {"enabled": True}},
-                "QJNN_LimitedSigninResume": {"custom_action_param": {"enabled": True}},
+                # Navigate to P2 first so the event entry can be found, then
+                # enter the ordinary calendar once the event completes.
+                "QJNN_SigninHomeToP2": {"next": ["QJNN_LimitedSignin"]},
+                "QJNN_LimitedSignin": {"custom_action_param": {"enabled": True},
+                    "next": signin_nodes['QJNN_SigninHomeToP2']['next']},
+                "QJNN_LimitedSigninResume": {"custom_action_param": {"enabled": True},
+                    "next": ["QJNN_Signin"]},
+                "QJNN_StartupActivityDismiss": {"custom_action_param": {
+                    "enabled": True, "startup_popup": True}},
             })
-            if allow:
-                override["QJNN_MakeupOnce"]["next"] = ["QJNN_LimitedSignin"]
         return override
     if task_name == "QJNN_StaminaDaily":
         count = task_options.get("max_items", 4)

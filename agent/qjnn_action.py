@@ -64,6 +64,7 @@ if AgentServer is not None:
     from qjnn_world_tour import WorldTourAction
     from qjnn_privacy import PrivateLoginWaitAction
     from qjnn_startup_update import StartupUpdateWaitAction
+    from qjnn_home_theme import HomeThemeRecoveryAction
 
     AgentServer.custom_action("qjnn_alliance_commission")(AllianceCommissionAction)
     AgentServer.custom_action("qjnn_alliance_commission_settlement_debug")(
@@ -120,6 +121,7 @@ if AgentServer is not None:
     AgentServer.custom_action("qjnn_world_tour")(WorldTourAction)
     AgentServer.custom_action("qjnn_private_login_wait")(PrivateLoginWaitAction)
     AgentServer.custom_action("qjnn_startup_update_wait")(StartupUpdateWaitAction)
+    AgentServer.custom_action("qjnn_home_theme_recovery")(HomeThemeRecoveryAction)
 
     @AgentServer.custom_action("qjnn_click_recognized_target")
     class ClickRecognizedTarget(CustomAction):

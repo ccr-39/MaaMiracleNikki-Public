@@ -19,6 +19,18 @@ sys.path.insert(0, str(ROOT))
 from tools.windows_package import EXE, NAME, source_fingerprint, validate_layout, validate_sources
 from updates.package import MANIFEST, inspect_archive, is_mutable, validate_package, write_manifest
 
+# Only reviewed distribution documents belong in the ZIP. Never copy the local
+# docs tree wholesale: it can contain ignored diagnostic reports and captures.
+DISTRIBUTION_DOCS = (
+    'ASSET_MANIFEST.json', 'ASSET_NOTICE.md', 'CONFIGURATION_MIGRATION.md',
+    'DEVELOPMENT.md', 'DISTRIBUTION_REMEDIATION_20261104.md',
+    'GITHUB_ACTIONS_RELEASE.md', 'GUI_DEVELOPMENT.md', 'PUBLIC_RELEASE_STATUS.md',
+    'README.md', 'RELEASE_NOTES.md', 'SOFTWARE_UPDATES.md',
+    'SOURCE_ACCESS_AND_RELINKING.md', 'USER_GUIDE.md', 'WINDOWS_PACKAGE_LAYOUT.md',
+    'WINDOWS_PACKAGING.md', 'dreamweaver_purchase_quantity.md',
+    'images/main-window.png', 'limited-signin.md', 'run_records.md',
+)
+
 
 def sha(path):
     digest = hashlib.sha256()
@@ -123,8 +135,9 @@ def prepare(runtime, source_archives, output):
     # are still checked against the EXE below before accepting any changed code.
     for path in (ROOT / 'agent').glob('*.py'):
         copy_file(path, package / '_internal/agent' / path.name)
-    for folder in ('licenses', 'docs'):
-        shutil.copytree(ROOT / folder, package / folder)
+    shutil.copytree(ROOT / 'licenses', package / 'licenses')
+    for name in DISTRIBUTION_DOCS:
+        copy_file(ROOT / 'docs' / name, package / 'docs' / name)
     copy_file(ROOT / 'gui/README.md', package / 'gui/README.md')
     copy_file(ROOT / 'config/gui.example.json', package / 'docs/gui.example.json')
     copy_file(ROOT / 'assets/resource/model/ocr/README.md', package / 'assets/resource/model/ocr/README.md')

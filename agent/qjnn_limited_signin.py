@@ -1,4 +1,4 @@
-"""Optional free event signin, reachable only after the normal signin returns HOME."""
+"""Optional free event signin, checked on P2 before the ordinary calendar."""
 from dataclasses import dataclass
 import json
 
@@ -37,6 +37,49 @@ def _same_target(a, b):
         return a is b
     return all(abs(x - y) <= 3 for x, y in zip(
         (a.x, a.y, a.width, a.height), (b.x, b.y, b.width, b.height)))
+
+
+def _owned_event(items, frame):
+    h, w = frame.shape[:2]
+    return (any(i.score >= .8 and _text(i).strip('*★☆✦ ') == '活动'
+                and .2*w < i.box.center[0] < .8*w
+                and .15*h < i.box.center[1] < .35*h for i in items)
+            and any(i.score >= .8 and '活动剩余时间' in _text(i)
+                    and .15*h < i.box.center[1] < .4*h for i in items))
+
+
+def _free_claim(item, frame):
+    # The first glyph is clipped on the current event button: native OCR
+    # returns high-confidence "击领取". Accept only this observed variant on
+    # the owned event's reward grid, never a generic "领取" or paid label.
+    h, w = frame.shape[:2]
+    x, y = item.box.center
+    return (_text(item) in {'点击领取', '击领取'}
+            and .22*w < x < .95*w and .35*h < y < .85*h
+            and .04*w < item.box.width < .3*w
+            and .008*h < item.box.height < .08*h)
+
+
+def _ignored_makeup_button(item, frame):
+    # A static paid makeup offer is normal after the free daily claim.
+    # It is never a click target, and is different from a payment dialog.
+    h, w = frame.shape[:2]
+    x, y = item.box.center
+    return (_text(item) == '立即补签'
+            and .22*w < x < .95*w and .35*h < y < .85*h
+            and .04*w < item.box.width < .3*w
+            and .008*h < item.box.height < .08*h)
+
+
+def _blocking_paid_copy(content, frame, *, page_items):
+    owned = _owned_event(page_items, frame)
+    for item in content:
+        if owned and _ignored_makeup_button(item, frame):
+            continue
+        if any(t in _text(item) for t in (
+                '购买', '充值', '支付', '付费', '立即补签', '消耗', '花费', '售价', '特惠礼包')):
+            return True
+    return False
 
 
 def find_entry(items, frame):
@@ -109,9 +152,7 @@ def _observe(session, *, entered):
     # the shared reward-dismiss flow, even when a calendar shows behind it.
     reward = (any(any(title in _text(i) for title in SIGNIN_REWARD_TITLES) for i in confident)
               or detect_reward_clothes_card(frame).matched or detect_reward_suit_showcase(frame).matched)
-    if (entered or reward) and ('取消' in texts or any(any(t in _text(i) for t in (
-            '购买', '充值', '支付', '付费', '立即补签', '消耗', '花费', '售价', '特惠礼包'))
-            for i in content)):
+    if (entered or reward) and ('取消' in texts or _blocking_paid_copy(content, frame, page_items=items)):
         return Surface('unknown'), frame
     if reward:
         return Surface('reward'), frame
@@ -120,13 +161,9 @@ def _observe(session, *, entered):
     if not entered:
         # A stopped task may already be on the owned event page. The generic
         # activity header and countdown identify it without any event name/date.
-        heading = any(i.score >= .8 and _text(i).strip('*★☆✦ ') == '活动'
-                      and .2*w < i.box.center[0] < .8*w
-                      and .15*h < i.box.center[1] < .35*h for i in items)
-        countdown = any(i.score >= .8 and '活动剩余时间' in _text(i)
-                        and .15*h < i.box.center[1] < .4*h for i in items)
-        owned = any(_text(i) in {'点击领取', '已领取'} for i in content)
-        if heading and countdown and owned:
+        owned = any(_free_claim(i, frame) or _ignored_makeup_button(i, frame)
+                    or _text(i) == '已领取' for i in content)
+        if _owned_event(items, frame) and owned:
             return _observe_owned_page(session, frame, items, confident, texts, content)
         return (Surface('home', find_entry(items, frame)) if session.is_home(frame)
                 else Surface('unknown')), frame
@@ -135,15 +172,20 @@ def _observe(session, *, entered):
 
 def _observe_owned_page(session, frame, items, confident, texts, content):
     # Shared by normal activity entry and interruption recovery.
-    if any(any(t in _text(i) for t in ('购买', '充值', '支付', '付费', '立即补签',
-                                      '消耗', '花费', '售价', '特惠礼包')) for i in content):
+    if _blocking_paid_copy(content, frame, page_items=items):
         return Surface('unknown'), frame
     if '暖暖月签到' in texts:
         return Surface('unknown'), frame
     popup = detect_common_safe_popup(frame, items).kind
     if popup not in {CommonPopupKind.NONE, CommonPopupKind.UNKNOWN}:
         return Surface('unknown'), frame
-    claims = [i for i in content if _text(i) == '点击领取']
+    # Even after entry, a claim requires fresh evidence of the owned modal.
+    # A partial/low-confidence claim must block closing as "already done".
+    candidates = [i for i in items if _text(i) in {'点击领取', '击领取'}]
+    if candidates and (not _owned_event(items, frame)
+                       or any(i.score < MIN_SCORE or not _free_claim(i, frame) for i in candidates)):
+        return Surface('unknown'), frame
+    claims = [i for i in content if _free_claim(i, frame)]
     if claims or any(_text(i) == '已领取' for i in content):
         if any(_text(i) == '点击领取' and i.score < MIN_SCORE for i in items):
             return Surface('unknown'), frame
@@ -182,15 +224,18 @@ def run_limited_signin(session, *, capture=None, log=print):
     def click(surface, entered):
         def confirm():
             nonlocal attempted
-            for index in range(2):
+            previous = surface.target
+            for index in range(MAX_POLLS):
                 fresh = observe(entered)
-                if fresh.kind != surface.kind or not _same_target(fresh.target, surface.target):
+                if fresh.kind != surface.kind or fresh.target is None:
                     return None
-                if index == 0:
-                    session.sleep(.5)
-            if not entered:
-                attempted = True
-            return fresh.target
+                if index and _same_target(fresh.target, previous):
+                    if not entered:
+                        attempted = True
+                    return fresh.target
+                previous = fresh.target
+                session.sleep(.5)
+            return None
         return alliance_business_click(session, *surface.target.center, confirm=confirm)
 
     try:
@@ -237,6 +282,7 @@ def run_limited_signin(session, *, capture=None, log=print):
                 if not click(surface, True):
                     raise RuntimeError('领取前页面变化，不重复点击')
                 claims += 1
+                log(f'[LimitedSignin] 已提交第 {claims} 个免费领取按钮，等待奖励确认。')
                 session.sleep(.8)
                 surface = wait({'reward', 'page', 'home'})
                 if surface.kind == 'page' and _same_target(surface.target, previous):
@@ -265,7 +311,7 @@ def run_limited_signin(session, *, capture=None, log=print):
                 session.sleep(.8)
                 surface = wait({'home', 'reward'})
                 if surface.kind == 'home':
-                    log('[LimitedSignin] 活动签到结束，已确认返回 HOME。')
+                    log(f'[LimitedSignin] 活动签到结束，本次领取 {claims} 次，已确认返回 HOME。')
                     return True
             # No outside click was submitted when an overlay replaced the page.
             continue
@@ -310,10 +356,29 @@ class LimitedSigninAction(CustomAction):
             params = json.loads(argv.custom_action_param or '{}')
             if not isinstance(params, dict) or type(params.get('enabled', False)) is not bool:
                 return False
-            if not params.get('enabled', False):
+            enabled = params.get('enabled', False)
+            startup = params.get('startup_popup', False)
+            if type(startup) is not bool:
+                return False
+            if not enabled and not startup:
                 return True
             capture = DiagnosticFrameStore(DATA_ROOT / 'images/debug/pipeline/limited_signin')
-            return run_limited_signin(make_runtime_session(context), capture=capture.capture)
+            session = make_runtime_session(context)
+            from qjnn_event_calendar import calendar_kind, run_event_calendar
+            frame = session.capture_frame()
+            if calendar_kind(session.recognize_text(frame), frame) is not None:
+                return run_event_calendar(session, enabled=enabled, capture=capture.capture)
+            if startup:
+                # Other recognized promotions retain outside dismissal.
+                def confirm():
+                    fresh = session.capture_frame()
+                    result = context.run_recognition('QJNN_ActivityPopupSurface', fresh)
+                    h, w = fresh.shape[:2]
+                    return (Rect(round(300*w/720), round(110*h/1280),
+                                 round(120*w/720), round(40*h/1280))
+                            if result is not None and result.hit else None)
+                return alliance_business_click(session, 360, 130, confirm=confirm)
+            return run_limited_signin(session, capture=capture.capture)
         except Exception as exc:
             print(f'[LimitedSignin] SafeStop: {exc}')
             return False
@@ -323,6 +388,10 @@ class LimitedSigninPageRecognition(CustomRecognition):
     def analyze(self, context, argv):
         from types import SimpleNamespace
         items = _context_ocr_items(context, 'QJNN_AgentOcrBase', argv.image)
+        from qjnn_event_calendar import calendar_kind
+        kind = calendar_kind(items, argv.image)
+        if kind is not None:
+            return CustomRecognition.AnalyzeResult(box=[0, 0, 1, 1], detail={'surface': kind})
         surface, _ = _observe(SimpleNamespace(
             capture_frame=lambda: argv.image, recognize_text=lambda _: items,
             is_home=lambda _: False, find_back=lambda _: None), entered=False)

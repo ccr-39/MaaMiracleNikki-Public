@@ -41,7 +41,8 @@ def test_signin_only_skips_claim_fallback_outside_calendar(monkeypatch, page, cl
         def run_recognition(self, node, frame):
             calls.append(node)
             if node == 'QJNN_AgentOcrBase':
-                return detail([item('暖暖月签到', (200, 200, 180, 30))] if page else [])
+                return detail([item('暖暖月签到', (200, 200, 180, 30)),
+                               item('立即补签', (300, 600, 90, 30))] if page else [])
             return detail([item('点击领取', (300, 600, 90, 30))] if claim else [], hit=claim)
     result = SigninStateRecognition().analyze(Context(), NS(image=np.zeros((1280, 720, 3), dtype=np.uint8),
         custom_recognition_param='{"state":"CLAIMED"}'))

@@ -104,7 +104,7 @@ ADB 可以理解为 MMN 与模拟器之间的通信工具。你不需要先学�
 ## 界面与任务设置细节
 
 界面使用统一浅色主题：浅灰背景、白色圆角卡片、蓝色选中态，以及自带矢量勾选和下拉图标；每日任务和设置页共享控件样式。主题集中在 `gui/theme.py`。
-“设置 → 软件更新”支持启动后后台检查官方 GitHub 稳定版、查看说明、确认下载和安装。可关闭自动检查；安装可等待任务完成或先安全停止。开发模式仅检查/下载。当前提供 v0.1.2-rc.2 公开 Pre-release，没有稳定版；请从仓库 README 中的 Release 入口手动下载，内置更新不会提供测试版。详见 [更新协议与回滚](../docs/SOFTWARE_UPDATES.md)。
+“设置 → 软件更新”支持启动后后台检查官方 GitHub 稳定版、查看说明、确认下载和安装。可关闭自动检查；安装可等待任务完成或先安全停止。开发模式仅检查/下载。当前提供 v0.1.2-rc.3 公开 Pre-release，没有稳定版；请从仓库 README 中的 Release 入口手动下载，内置更新不会提供测试版。详见 [更新协议与回滚](../docs/SOFTWARE_UPDATES.md)。
 所有下拉菜单在原控件下方展开，屏幕下方空间不足时改在上方展开，保持原值可见。连接方式统一为通用 ADB，支持 MuMu、雷电、蓝叠、夜神等；原 MuMu 配置自动兼容为通用 ADB，不再显示重复选项。
 
 ## 选择任务与子选项
@@ -154,6 +154,6 @@ ADB 可以理解为 MMN 与模拟器之间的通信工具。你不需要先学�
 
 配置保存在 EXE 同目录 `userdata/config/gui.json`，无需手动复制模板。更新前退出程序并备份 `userdata`，完整替换运行文件，不要混用不同版本的 `_internal`。配置迁移见[迁移说明](../docs/CONFIGURATION_MIGRATION.md)。
 
-本版为公开 Pre-release，内置更新仅提供稳定版，请从 [Release 页面](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/tag/v0.1.2-rc.2) 手动下载。遇到问题请到 [GitHub Issues](https://github.com/ccr-39/MaaMiracleNikki-Public/issues) 提供版本、模拟器、分辨率和复现步骤。
+本版为公开 Pre-release，素材授权未确认，详见素材声明。内置更新仅提供稳定版，请从 [Release 页面](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/tag/v0.1.2-rc.3) 手动下载。遇到问题请提供版本、模拟器、分辨率和复现步骤，勿公开未经脱敏的日志或游戏截图。
 
 源码运行、线程、内部事件和任务入口说明见[GUI 开发文档](../docs/GUI_DEVELOPMENT.md)。使用风险与版权范围见[免责声明](../DISCLAIMER.md)和[素材说明](../docs/ASSET_NOTICE.md)。

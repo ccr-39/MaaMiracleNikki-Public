@@ -43,6 +43,10 @@ EVENT_STAMP_ROI = (470, 600, 250, 140)
 STORY_AUTO_PLAY_ROI = (500, 1480, 300, 120)
 STORY_REVIEW_ROI = (0, 1480, 200, 120)
 STORY_AUTO_PLAY_TIMEOUT = 60.0
+# The 60-second limit measures lack of dialogue progress, not story length.
+# Keep an absolute bound even if animation/OCR noise resembles progress.
+STORY_AUTO_PLAY_MAX_SECONDS = 600.0
+STORY_DIALOGUE_ROI = (100, 930, 700, 190)
 COUNTRIES = ("苹果联邦", "云端帝国", "莉莉斯王国", "信鸽王国", "北地王国", "荒原共和国", "废墟孤岛")
 MAP_CITY_ROI = (65, 330, 770, 700)
 
@@ -69,6 +73,7 @@ class WorldTourState(str, Enum):
 class WorldTourSnapshot:
     state: WorldTourState
     target: Rect | None = None
+    auto_play_active: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,7 +186,7 @@ def _event_stamp_layout(frame) -> bool:
 def find_story_auto_play(items: list[OcrItem], frame) -> Rect | None:
     """Bottom controls only: never depend on changing story content."""
     play_items = [item for item in items
-                  if re.fullmatch(r"自动播放[▶►▷▸>]*", _normalize(item.text))]
+                  if re.fullmatch(r"自动播放[▶►▷▸>ⅡI‖∥|⏸]*", _normalize(item.text))]
     play = _find(play_items, frame, "自动播放", STORY_AUTO_PLAY_ROI, contains=True)
     # OCR can merge the circular replay icon into the label as “回顾0”.
     # Keep the bottom ROI/confidence gates and allow only that icon suffix.
@@ -221,7 +226,8 @@ def detect_world_tour_state(items: list[OcrItem], frame) -> WorldTourSnapshot | 
         return WorldTourSnapshot(WorldTourState.EVENT_COLLECTED)
     play = find_story_auto_play(items, frame)
     if play is not None:
-        return WorldTourSnapshot(WorldTourState.STORY_AUTO_PLAY, play)
+        playing = any(i.box == play and re.search(r"[ⅡI‖∥|⏸]", _normalize(i.text)) for i in items)
+        return WorldTourSnapshot(WorldTourState.STORY_AUTO_PLAY, play, playing)
     dialog = (180, 620, 540, 370)
     confirm = find("确定", dialog)
     if (confirm and find("是否要前往该城市开始旅行", dialog, True)
@@ -238,7 +244,12 @@ def detect_world_tour_state(items: list[OcrItem], frame) -> WorldTourSnapshot | 
     # Full-screen welcome overlay has no paper panel. Only the stable prefix
     # and tour controls authorize advancing; destination/background are random.
     intro_items = [i for i in items if _normalize(i.text).startswith("欢迎来到")]
-    if accelerate and event_ui and _find(intro_items, frame, "欢迎来到", INTRO_PROMPT_ROI, contains=True):
+    # The dim welcome overlay can hide the final glyph of 加速游览 from OCR.
+    # Permit only the observed exact prefix in the same top control region,
+    # together with the welcome prompt and event control. Keep the full label
+    # mandatory for story/active-tour detection below.
+    intro_accelerate = accelerate or find("加速游", TOP_STATUS_ROI)
+    if intro_accelerate and event_ui and _find(intro_items, frame, "欢迎来到", INTRO_PROMPT_ROI, contains=True):
         return WorldTourSnapshot(WorldTourState.INTRO_PROMPT)
     if accelerate and event_ui and _story_panel(frame):
         return WorldTourSnapshot(WorldTourState.STORY)
@@ -279,6 +290,11 @@ def detect_world_tour_state(items: list[OcrItem], frame) -> WorldTourSnapshot | 
         photo = (find("留影", photo_roi)
                  or (find("留", photo_roi) and find("影", photo_roi)))
         sign_roi = scaled_rect((120, 1080, 200, 130), frame)
+        shirt_roi = scaled_rect((550, 760, 130, 110), frame)
+        building_roi = scaled_rect((740, 350, 160, 110), frame)
+        roof_sign_roi = scaled_rect((90, 350, 170, 170), frame)
+        pavilion_sign_roi = scaled_rect((350, 670, 150, 100), frame)
+        pavilion_title = find("情笺碑", (420, 90, 240, 90))
 
         def scene_sign(item):
             box = item.box
@@ -292,7 +308,35 @@ def detect_world_tour_state(items: list[OcrItem], frame) -> WorldTourSnapshot | 
                               and re.fullmatch(r"[A-Za-z]{1,8}", _normalize(item.text))
                               and box.width <= .15*frame.shape[1]
                               and box.height <= .04*frame.shape[0])
-            return bool(photo and (numbered_sign or latin_fragment))
+            # The resort character's T-shirt reads DEER at high confidence.
+            # Bound this decoration to its observed location and label; do not
+            # relax the unknown-overlay gate for arbitrary central text.
+            shirt_print = (_normalize(item.text) == "DEER"
+                           and shirt_roi.x <= box.x and shirt_roi.y <= box.y
+                           and box.right <= shirt_roi.right and box.bottom <= shirt_roi.bottom)
+            # The upper-right building's cropped NIKKI sign flickers between
+            # NIK/NIIK. Its 57-58px height exceeds the generic fragment limit
+            # at 720p. Accept only the observed low-confidence variants here.
+            building_sign = (.6 <= item.score < .8
+                             and re.fullmatch(r"NI{1,2}K", _normalize(item.text))
+                             and building_roi.x <= box.x and building_roi.y <= box.y
+                             and box.right <= building_roi.right and box.bottom <= building_roi.bottom)
+            # The inn's wooden roof sign is also read as a short number (27).
+            # Bound both the region and glyph size; a number on a central
+            # dialog/reward or a larger price must still block leaving.
+            roof_number = (re.fullmatch(r"[0-9]{1,3}", _normalize(item.text))
+                           and roof_sign_roi.x <= box.x and roof_sign_roi.y <= box.y
+                           and box.right <= roof_sign_roi.right and box.bottom <= roof_sign_roi.bottom
+                           and box.width <= .08*frame.shape[1]
+                           and box.height <= .025*frame.shape[0])
+            # The 情笺碑 pavilion has its destination name on a fixed plaque.
+            # Require the matching top title and bound the plaque itself; the
+            # same text in a dialogue or a different scene still blocks Back.
+            pavilion_sign = (pavilion_title is not None
+                             and _normalize(item.text) == "情笺碑"
+                             and pavilion_sign_roi.x <= box.x and pavilion_sign_roi.y <= box.y
+                             and box.right <= pavilion_sign_roi.right and box.bottom <= pavilion_sign_roi.bottom)
+            return bool(photo and (numbered_sign or latin_fragment or shirt_print or building_sign or roof_number or pavilion_sign))
 
         if any(i.score >= 0.6 and len(_normalize(i.text)) >= 2
                and center.x <= i.box.center[0] <= center.right
@@ -315,6 +359,62 @@ def detect_world_tour_state(items: list[OcrItem], frame) -> WorldTourSnapshot | 
             entry = first.union(second)
         return WorldTourSnapshot(WorldTourState.HOME, entry)
     return None
+
+
+def _story_dialogue_signature(items, frame):
+    # Only the text area of a recognized story counts as progress. Background
+    # animation, footer icons and loading frames must not renew the idle clock.
+    if find_story_auto_play(items, frame) is None:
+        return None
+    area = scaled_rect(STORY_DIALOGUE_ROI, frame)
+    lines = sorted((i for i in items if i.score >= .8
+                    and area.x <= i.box.x < i.box.right <= area.right
+                    and area.y <= i.box.y < i.box.bottom <= area.bottom),
+                   key=lambda i: (i.box.y, i.box.x))
+    signature = tuple(_normalize(i.text) for i in lines if _normalize(i.text))
+    return signature or None
+
+
+def _wait_story_auto_play(session, *, loading_classifier, log=print):
+    started = last_progress = session.monotonic()
+    confirmed = candidate = None
+    candidate_count = 0
+    active_seen = False
+    last_frame = None
+    # OCR and screenshots consume wall time too; enforce both clocks below.
+    for _ in range(int(STORY_AUTO_PLAY_MAX_SECONDS / POLL_INTERVAL) + 1):
+        last_frame = session.capture_frame()
+        items = list(session.recognize_text(last_frame))
+        state = detect_world_tour_state(items, last_frame)
+        safe = (not loading_classifier(items, last_frame)
+                and detect_common_safe_popup(last_frame, items).kind in {
+                    CommonPopupKind.NONE, CommonPopupKind.DIALOG_AUTO_PLAY}
+                and state is not None)
+        active = safe and state.state in {WorldTourState.SPOT_ACTIVE, WorldTourState.CITY_ACTIVE}
+        if safe and (state.state in {
+            WorldTourState.EVENT_COLLECTED, WorldTourState.REWARD,
+            WorldTourState.INTRO_PROMPT, WorldTourState.STORY,
+        } or active and active_seen):
+            return (last_frame, items, state), None, last_frame
+        active_seen = active
+        signature = _story_dialogue_signature(items, last_frame) if safe else None
+        if signature is not None and signature == candidate:
+            candidate_count += 1
+        else:
+            candidate, candidate_count = signature, 1 if signature is not None else 0
+        now = session.monotonic()
+        if candidate_count >= 2 and signature != confirmed:
+            confirmed = signature
+            last_progress = now
+            log(f"[WorldTour] story dialogue progressing; elapsed={now-started:.1f}s")
+        if now - started >= STORY_AUTO_PLAY_MAX_SECONDS:
+            return None, "story_auto_play_timeout", last_frame
+        if now - last_progress >= STORY_AUTO_PLAY_TIMEOUT:
+            return None, "story_auto_play_stalled", last_frame
+        session.sleep(min(POLL_INTERVAL,
+            STORY_AUTO_PLAY_MAX_SECONDS - (now-started),
+            STORY_AUTO_PLAY_TIMEOUT - (now-last_progress)))
+    return None, "story_auto_play_timeout", last_frame
 
 
 def run_world_tour(session, *, capture=None, log=print,
@@ -350,6 +450,7 @@ def run_world_tour(session, *, capture=None, log=print,
             loading_timeout_state="QJNN_WorldTour_LoadingTimeout",
             loading_capture=capture,
             on_timeout=on_timeout, log=log,
+            business_owned_popup_kinds=frozenset({CommonPopupKind.DIALOG_AUTO_PLAY}),
         )
 
     S = WorldTourState
@@ -360,9 +461,13 @@ def run_world_tour(session, *, capture=None, log=print,
         S.WORLD_MAP: {S.CITY_SELECT}, S.CITY_SELECT: {S.CITY_GUIDE},
         S.CITY_GUIDE: {S.CONFIRM, S.CITY_MAIN, S.CITY_ACTIVE},
         S.CONFIRM: {S.CITY_MAIN, S.CITY_ACTIVE},
-        S.CITY_MAIN: {S.SPOT_GUIDE}, S.SPOT_GUIDE: random_states,
-        S.INTRO_PROMPT: random_states, S.STORY: random_states,
-        S.EVENT_COLLECTED: random_states - {S.EVENT_COLLECTED}, S.REWARD: random_states,
+        S.CITY_MAIN: {S.SPOT_GUIDE}, S.SPOT_GUIDE: random_states | {S.CITY_ACTIVE},
+        S.INTRO_PROMPT: random_states | {S.CITY_ACTIVE}, S.STORY: random_states | {S.CITY_ACTIVE},
+        # Some events return directly to the city after their result/reward
+        # closes. CITY_ACTIVE already requires the city guide, current-location
+        # panel and running spot timer, and is confirmed again before Back.
+        S.EVENT_COLLECTED: (random_states - {S.EVENT_COLLECTED}) | {S.CITY_ACTIVE},
+        S.REWARD: random_states | {S.CITY_ACTIVE},
         S.SPOT_ACTIVE: {S.CITY_ACTIVE}, S.CITY_ACTIVE: {S.HOME},
     }
     # A preceding daily task commonly leaves HOME P2/P3. Navigate through the
@@ -439,7 +544,8 @@ def run_world_tour(session, *, capture=None, log=print,
             fresh_items = list(session.recognize_text(last_frame))
             fresh = detect_world_tour_state(fresh_items, last_frame)
             if (loading_classifier(fresh_items, last_frame)
-                    or detect_common_safe_popup(last_frame, fresh_items).kind is not CommonPopupKind.NONE
+                    or detect_common_safe_popup(last_frame, fresh_items).kind not in {
+                        CommonPopupKind.NONE, CommonPopupKind.DIALOG_AUTO_PLAY}
                     or fresh is None or fresh.state is not S.STORY_AUTO_PLAY or fresh.target is None):
                 return stop("story_auto_play_unconfirmed")
             box = fresh.target
@@ -448,37 +554,22 @@ def run_world_tour(session, *, capture=None, log=print,
                 return stop("story_auto_play_target_invalid")
             safe = Rect(box.x + inset, box.y + inset, box.width - 2 * inset, box.height - 2 * inset)
             story_auto_play_clicked = True  # Fence before even an uncertain submission.
-            log(f"[WorldTour] story auto-play once; SafeRect={safe}")
-            if session.click(*safe.center) is False:
-                return stop("story_auto_play_click_failed")
-            deadline = session.monotonic() + STORY_AUTO_PLAY_TIMEOUT
-            # Read-only polling: no popup dismissals, dialogue clicks or Back.
-            # Playback can finish directly on the active spot without showing
-            # a collectible event. Require consecutive fresh confirmations for
-            # this handoff before releasing playback protection.
-            active_seen = False
-            for _ in range(int(STORY_AUTO_PLAY_TIMEOUT / POLL_INTERVAL) + 1):
-                last_frame = session.capture_frame()
-                fresh_items = list(session.recognize_text(last_frame))
-                fresh = detect_world_tour_state(fresh_items, last_frame)
-                safe_frame = (not loading_classifier(fresh_items, last_frame)
-                        and detect_common_safe_popup(last_frame, fresh_items).kind is CommonPopupKind.NONE
-                        and fresh is not None)
-                active = safe_frame and fresh.state is S.SPOT_ACTIVE
-                if safe_frame and (fresh.state is S.EVENT_COLLECTED or (active and active_seen)):
-                    snapshot = last_frame, fresh_items, fresh
-                    if active:
-                        log("[WorldTour] playback finished directly on active spot; confirmed on two fresh frames")
-                    if story_auto_play_guard is not None:
-                        story_auto_play_guard(False)
-                    break
-                active_seen = active
-                remaining = deadline - session.monotonic()
-                if remaining <= 0:
-                    return stop("story_auto_play_timeout")
-                session.sleep(min(POLL_INTERVAL, remaining))
+            if current.auto_play_active or fresh.auto_play_active:
+                log("[WorldTour] story auto-play already active; resuming observation without toggling")
             else:
-                return stop("story_auto_play_timeout")
+                log(f"[WorldTour] story auto-play once; SafeRect={safe}")
+                if session.click(*safe.center) is False:
+                    return stop("story_auto_play_click_failed")
+            # Observe dialogue progress without clicking story text or Back.
+            # Known result overlays hand off to their existing fresh-frame
+            # dismissal gates; an unknown frame keeps recovery protected.
+            snapshot, reason, last_frame = _wait_story_auto_play(
+                session, loading_classifier=loading_classifier, log=log)
+            if snapshot is None:
+                return stop(reason)
+            log(f"[WorldTour] playback handoff: state={snapshot[2].state.value}")
+            if story_auto_play_guard is not None:
+                story_auto_play_guard(False)
             continue
         if current.state in {S.SPOT_ACTIVE, S.CITY_ACTIVE}:
             # Require a second fresh confirmation before leaving a stable page.

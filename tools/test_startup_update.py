@@ -119,6 +119,16 @@ class UpdateWaitTests(unittest.TestCase):
 
 
 class UpdatePromptNativeTests(unittest.TestCase):
+    def test_update_dialog_is_not_a_generic_information_popup(self):
+        from qjnn_alliance_commission import OcrItem, Rect
+        from qjnn_common_popup import detect_common_safe_popup
+        frame = np.full((1280, 720, 3), 100, dtype=np.uint8)
+        frame[450:830, 115:605] = 245
+        items = [OcrItem(text, Rect(220, y, 280, 30), .99)
+                 for text, y in [("检测到有新版本", 535),
+                                 ("更新包大小:11.431兆", 570), ("确定", 740)]]
+        self.assertFalse(detect_common_safe_popup(frame, items).matched)
+
     def test_native_and_requires_every_cue_and_returns_confirm_box(self):
         from maa.custom_recognition import CustomRecognition
         from maa.library import Library

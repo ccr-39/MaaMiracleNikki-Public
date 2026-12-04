@@ -80,6 +80,8 @@ class MaaTaskExecutor:
             self.task_options["QJNN_AllianceDaily"] = {"library_three": True}
         if config.signin_limited_event:
             self.task_options["QJNN_Signin"]["limited_event"] = True
+            if "QJNN_Signin" in config.selected_entries:
+                self.task_options["QJNN_StartAndEnterHome"] = {"limited_event": True}
         if config.competition_enter:
             self.task_options["QJNN_CompetitionDaily"]["enter"] = True
         self.runtime = None

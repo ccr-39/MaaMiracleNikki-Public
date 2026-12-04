@@ -47,7 +47,7 @@ class ForegroundParsingTests(unittest.TestCase):
         )
         self.assertEqual(parse_focused_package(output), "com.tencent.tmgp.qjnn")
 
-    def test_activity_query_falls_back_to_window(self):
+    def test_window_query_avoids_android_15_activity_dump_crash(self):
         calls = []
 
         def runner(command, *, timeout):
@@ -63,7 +63,28 @@ class ForegroundParsingTests(unittest.TestCase):
             focused_package(FakeController(), process_runner=runner),
             "com.tencent.tmgp.qjnn",
         )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0][-2:], ["window", "displays"])
+
+    def test_missing_display_focus_falls_back_to_full_window_dump(self):
+        calls = []
+        def runner(command, *, timeout):
+            calls.append(command)
+            if command[-1] == 'displays':
+                return completed('no display focus')
+            return completed('mCurrentFocus=Window{1 u0 app.lawnchair/.LawnchairLauncher}')
+        self.assertEqual(focused_package(FakeController(), process_runner=runner), 'app.lawnchair')
+        self.assertEqual(calls[-1][-1], 'window')
+        self.assertTrue(all('activity' not in call for call in calls))
+
+    def test_unresolved_window_focus_does_not_query_activity_service(self):
+        calls = []
+        def runner(command, *, timeout):
+            calls.append(command)
+            return completed('mCurrentFocus=null')
+        self.assertIsNone(focused_package(FakeController(), process_runner=runner))
         self.assertEqual(len(calls), 2)
+        self.assertTrue(all('activity' not in call for call in calls))
 
 
 class ForegroundRecognitionTests(unittest.TestCase):
@@ -194,7 +215,7 @@ class StartupRoutingTests(unittest.TestCase):
         stable=self.pipeline['QJNN_HomeStable']
         self.assertEqual(gate['custom_recognition'],'qjnn_home_any_page')
         self.assertEqual(gate['custom_recognition_param'],{'strict':True})
-        self.assertEqual(gate['next'],['QJNN_HomeStable'])
+        self.assertEqual(gate['next'],['QJNN_StartupActivityDismiss', 'QJNN_HomeStable'])
         self.assertGreaterEqual(gate['post_delay'],400)
         self.assertEqual(stable['custom_recognition'],'qjnn_home_any_page')
         self.assertEqual(stable['custom_recognition_param'],{'strict':True})
@@ -221,6 +242,28 @@ class StartupRoutingTests(unittest.TestCase):
         self.assertNotIn("QJNN_HomeStable", trace)
         self.assertNotIn("QJNN_Signin", trace)
         self.assertNotIn("QJNN_SigninSkip", trace)
+
+    def test_activity_closes_outside_before_home_navigation(self):
+        for entry in ('QJNN_StartAndEnterHome', 'QJNN_WaitForGameState'):
+            candidates = self.pipeline[entry]['next']
+            self.assertLess(candidates.index('QJNN_StartupActivityDismiss'),
+                            candidates.index('QJNN_InGamePage'))
+        signin = json.loads((ROOT / 'assets/resource/pipeline/30_signin.json').read_text(encoding='utf-8'))
+        candidates = signin['QJNN_Signin']['next']
+        self.assertLess(candidates.index('QJNN_SigninActivityDismiss'),
+                        candidates.index('QJNN_SigninHomeToP2'))
+        for node, target in ((self.pipeline['QJNN_StartupActivityDismiss'], 'QJNN_WaitForGameState'),
+                             (signin['QJNN_SigninActivityDismiss'], 'QJNN_Signin')):
+            if target == 'QJNN_WaitForGameState':
+                self.assertEqual(node['action'], 'Custom')
+                self.assertEqual(node['custom_action'], 'qjnn_limited_signin')
+                self.assertEqual(node['custom_action_param'], {'enabled': False, 'startup_popup': True})
+            else:
+                self.assertEqual(node['action'], 'Click')
+                self.assertEqual(node['target'], [300, 110, 120, 40])
+            self.assertEqual(node['next'], [target])
+            self.assertEqual(node['all_of'], ['QJNN_QjnnForeground', 'QJNN_ActivityPopupSurface'])
+            self.assertEqual(node['max_hit'], 5)
 
     def test_static_reference_check_rejects_invalid_targets(self):
         malformed = {

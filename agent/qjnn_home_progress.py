@@ -42,6 +42,15 @@ class HomeTaskProgress:
         value["life_bits_reason"] = reason
         self.record.write(value)
 
+    def after_app_restart(self):
+        # Only called after confirmed app exit, relaunch and verified HOME.
+        # Preserve confirmed work; the old room transition no longer exists.
+        # Do not credit an unobserved visit or replay its old coordinates.
+        value = self._read()
+        if value["visit_pending"]:
+            value["visit_pending"] = False
+            self.record.write(value)
+
     def begin_visit(self):
         value = self._read()
         if value["visit_pending"] or value["successful_visits"] >= RANDOM_VISIT_LIMIT:

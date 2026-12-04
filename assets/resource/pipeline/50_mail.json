@@ -15,7 +15,7 @@
         "all_of": [
             {
                 "recognition": "OCR",
-                "expected": ["^邮箱$"],
+                "expected": ["^[一三]?邮箱$"],
                 "threshold": 0.8,
                 "roi": [120, 120, 480, 140]
             },
@@ -133,9 +133,10 @@
     "QJNN_MailPageTitle": {
         "recognition": "OCR",
         "expected": [
-            "邮箱"
+            "^[一三]?邮箱$"
         ],
-        "threshold": 0.3
+        "threshold": 0.8,
+        "roi": [120, 120, 480, 140]
     },
     "QJNN_MailSystemTabText": {
         "recognition": "OCR",

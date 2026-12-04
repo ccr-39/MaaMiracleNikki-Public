@@ -10,8 +10,8 @@ import random
 from typing import Callable
 
 
-ALLIANCE_PRE_CLICK_DELAY_MIN = 0.6
-ALLIANCE_PRE_CLICK_DELAY_MAX = 0.9
+ALLIANCE_PRE_CLICK_DELAY_MIN = 0.5
+ALLIANCE_PRE_CLICK_DELAY_MAX = 0.7
 
 
 def wait_before_alliance_click(

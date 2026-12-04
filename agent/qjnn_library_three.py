@@ -188,7 +188,15 @@ def run_library_three(session, *, record_path=RECORD, log=print, capture=None):
         return LibraryResult(False,free_claimed,reason)
     def leave(final):
         def back(items,frame):
-            if not same_state(state(items,frame),final) or session.back_arrow_score(frame)<LIBRARY_TOP_BACK_THRESHOLD:
+            # Leaving does not spend currency. Re-read the owned page and its
+            # Back arrow; tiny price/balance/button OCR changes after the last
+            # reward must not trap a completed task inside the library.
+            if (find_library_page(items,frame) is None
+                    or unique(items,'我的藏书') is None
+                    or find_reward_popup(items,frame) is not None
+                    or any(text(i) in {'确定','确认','取消'} for i in items)
+                    or detect_common_safe_popup(frame,items).kind is not CommonPopupKind.NONE
+                    or session.back_arrow_score(frame)<LIBRARY_TOP_BACK_THRESHOLD):
                 return None
             h,w=frame.shape[:2];x,y=map_alliance_reference_point(LIBRARY_TOP_BACK_CLICK_POINT,w,h)
             return Rect(x,y,1,1)

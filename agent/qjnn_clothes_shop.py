@@ -221,9 +221,24 @@ def is_store_page(items: list[OcrItem], frame) -> bool:
     return find_store_buy(items, frame) is not None and parse_quantity(items, frame) is None
 
 
+def is_any_store_page(items: list[OcrItem], frame) -> bool:
+    return (_find(items, "服装店", frame, STORE_TITLE_ROI) is not None
+            and _find(items, "立即购买", frame, STORE_BUY_ROI) is not None
+            and not quantity_dialog_visible(items, frame))
+
+
+def quantity_dialog_visible(items: list[OcrItem], frame) -> bool:
+    # OCR can read 买 as 实 while the purchase modal fades. It still owns its
+    # confirm button; submitting it again could click a product underneath.
+    height, width = frame.shape[:2]
+    roi = _scaled_rect(QUANTITY_TITLE_ROI, width, height)
+    return any(item.score >= .6 and re.search(r"请确认购.{0,3}数量", _normalize_text(item.text))
+               and roi.x <= item.box.center[0] <= roi.right
+               and roi.y <= item.box.center[1] <= roi.bottom for item in items)
+
+
 def parse_quantity(items: list[OcrItem], frame) -> int | None:
-    title = _find(items, "请确认购买的数量", frame, QUANTITY_TITLE_ROI)
-    if title is None:
+    if not quantity_dialog_visible(items, frame):
         return None
     height, width = frame.shape[:2]
     roi = _scaled_rect(QUANTITY_VALUE_ROI, width, height)
@@ -423,35 +438,26 @@ def _adjust_quantity_to_three(session: ClothesShopSession, *, log: Callable[[str
 
 def _wait_purchase_committed(session: ClothesShopSession) -> bool:
     deadline = session.monotonic() + PURCHASE_TIMEOUT_SECONDS
+    store_frames = 0
     while session.monotonic() < deadline:
         frame, items = _snapshot(session)
-        if parse_quantity(items, frame) is not None:
+        if quantity_dialog_visible(items, frame):
+            store_frames = 0
             session.sleep(PURCHASE_POLL_SECONDS)
             continue
-        if is_store_page(items, frame):
+        if any(item.score >= .8 and "购买成功" in _normalize_text(item.text) for item in items):
             return True
-        transient, fresh_frame, fresh_items = handle_transient_if_present(
-            session,
-            frame,
-            items,
-            loading_classifier=home_random_visit_loading_classifier,
-        )
-        if transient is GlobalTransientResult.ERROR:
-            return False
-        if transient in {
-            GlobalTransientResult.HANDLED_POPUP,
-            GlobalTransientResult.WAITED_LOADING,
-        }:
-            if parse_quantity(list(fresh_items), fresh_frame) is None and is_store_page(
-                list(fresh_items), fresh_frame
-            ):
-                return True
+        store_frames = store_frames + 1 if is_store_page(items, frame) else 0
+        if store_frames >= 2:
+            return True
+        # Confirmation was submitted once. Even an OCR-damaged/fading modal
+        # must receive zero further clicks until a receipt/settled store appears.
         session.sleep(PURCHASE_POLL_SECONDS)
     return False
 
 
 def _known_return_page(items: list[OcrItem], frame) -> bool:
-    return any(
+    return is_any_store_page(items, frame) or any(
         selector(items, frame) is not None
         for selector in (find_store_buy, find_detail_acquisition, find_theme_item, find_custom_theme)
     )

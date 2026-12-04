@@ -8,6 +8,10 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 COMMON_POPUP_CAPTURE_DIR = DATA_ROOT / "images" / "screenshots" / "common_popup"
 COMMON_POPUP_CAPTURE_TARGETS = {
+    "QJNN_CommonInformationPopup": "common_information_popup",
+    "QJNN_CommonInformationPopupClickMap": "common_information_popup_click_map",
+    "QJNN_CommonDialogAutoPlay": "common_dialog_auto_play",
+    "QJNN_CommonDialogAutoPlayClickMap": "common_dialog_auto_play_click_map",
     "QJNN_CommonSkillUnlockPopup": "common_skill_unlock_popup",
     "QJNN_CommonSkillUnlockPopupClickMap": "common_skill_unlock_popup_click_map",
     "QJNN_CommonSkillUnlockPopupDismissFailure": "common_skill_unlock_popup_dismiss_failure",

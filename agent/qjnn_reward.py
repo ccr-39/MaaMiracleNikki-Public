@@ -19,6 +19,57 @@ def _mail_control_settings():
     return {name:nodes[name] for name in ('QJNN_MailRewardSkip','QJNN_MailRewardConfirm')}
 
 
+def attach_reward_recognition(context, session):
+    """Reuse OCR and node results only within one freshly captured frame."""
+    from qjnn_alliance_commission import Rect
+    text_batch = [None, None]
+    node_batch = [None, {}]
+    original_capture = session.capture_frame
+    original_text = session.recognize_text
+
+    def capture_frame():
+        text_batch[:] = [None, None]
+        node_batch[:] = [None, {}]
+        return original_capture()
+
+    def recognize_text(frame):
+        items = original_text(frame)
+        text_batch[:] = [frame, items]
+        node_batch[:] = [frame, {}]
+        return items
+
+    def recognize_node(name, frame):
+        if node_batch[0] is not frame:
+            node_batch[:] = [frame, {}]
+        if name in node_batch[1]:
+            return node_batch[1][name]
+        if text_batch[0] is frame and name in _mail_control_settings():
+            node = _mail_control_settings()[name]
+            found = [i.box for i in text_batch[1] if i.score >= node.get('threshold', .3)
+                     and any(re.search(pattern, ''.join(i.text.split())) for pattern in node['expected'])]
+            if found:
+                value = found[0] if len(found) == 1 else None
+                node_batch[1][name] = value
+                return value
+        # Missing text still receives the existing focused recognition pass.
+        detail = context.run_recognition(name, frame)
+        value = None
+        if detail is not None and detail.hit and detail.best_result is not None:
+            box = getattr(detail, 'box', None)
+            if box is None:
+                box = getattr(detail.best_result, 'box', None)
+            if box is not None:
+                values = (box.x, box.y, box.w, box.h) if hasattr(box, 'w') else list(box)[:4]
+                value = Rect(*map(int, values))
+        node_batch[1][name] = value
+        return value
+
+    session.capture_frame = capture_frame
+    session.recognize_text = recognize_text
+    session.recognize_node = recognize_node
+    return session
+
+
 def has_common_reward_title(items) -> bool:
     return any(float(item.score) >= .6 and any(
         title in "".join(str(item.text).split()) for title in ("恭喜获得", "获得奖励")
@@ -95,9 +146,23 @@ def drain_common_rewards(session, complete, click, *, require_reward=True,
     deadline = session.monotonic() + timeout
     seen = not require_reward
     stable = clicks = unsettled = 0
+    from qjnn_common_popup import (
+        detect_common_safe_popup, handle_transient_if_present, GlobalTransientResult,
+    )
     for _ in range(int(timeout / .4) + 1):
         frame = session.capture_frame()
         items = session.recognize_text(frame)
+        # Custom reward actions stay inside this loop: the Pipeline's common
+        # popup fallback cannot run until the action returns. Handle Cancel /
+        # Confirm / 确定 here, then verify the fresh business page before success.
+        if detect_common_safe_popup(frame, items).matched:
+            reward_visible = has_common_reward_title(items)
+            transient, frame, items = handle_transient_if_present(session, frame, items, log=log)
+            if transient is GlobalTransientResult.ERROR:
+                return False
+            if transient is GlobalTransientResult.HANDLED_POPUP:
+                seen = seen or reward_visible
+                stable = unsettled = 0
         target = select_target(session, items, frame)
         if target is not None:
             seen, stable = True, 0
@@ -184,52 +249,7 @@ class MailRewardAction(CustomAction):
         if ready_node not in {"QJNN_MailSystemDone", "QJNN_FriendMailReady", "QJNN_MailEitherTabReady"}:
             return False
 
-        text_batch=[None,None]
-        node_batch=[None,{}]
-        original_text=getattr(session,'recognize_text',None)
-        if callable(original_text):
-            def recognize_text(frame):
-                items=original_text(frame)
-                text_batch[:]=[frame,items]
-                # Invalidate even if a controller reuses the same ndarray.
-                node_batch[:]=[frame,{}]
-                return items
-            session.recognize_text=recognize_text
-
-        def recognize_node(name, frame):
-            if node_batch[0] is not frame:node_batch[:]=[frame,{}]
-            if name in node_batch[1]:return node_batch[1][name]
-            if text_batch[0] is frame and name in {'QJNN_MailRewardSkip','QJNN_MailRewardConfirm'}:
-                # This frame already went through the same OCR model. Reuse
-                # the configured node's words/threshold instead of running two
-                # additional full-frame OCR passes for every reward observation.
-                node=_mail_control_settings()[name]
-                found=[i.box for i in text_batch[1] if i.score>=node.get('threshold',.3)
-                       and any(re.search(pattern,''.join(i.text.split())) for pattern in node['expected'])]
-                if found:
-                    value=found[0] if len(found)==1 else None
-                    node_batch[1][name]=value
-                    return value
-                # ROI recognition may recover text omitted by full-frame OCR.
-                # Keep that existing fallback; ambiguity never authorizes it.
-            detail = context.run_recognition(name, frame)
-            if detail is None or not detail.hit or detail.best_result is None:
-                node_batch[1][name]=None
-                return None
-            # AndRecognitionResult has sub_results, not a box. Maa exposes
-            # the aggregate target on RecognitionDetail itself.
-            box = getattr(detail, "box", None)
-            if box is None:
-                box = getattr(detail.best_result, "box", None)
-            if box is None:
-                node_batch[1][name]=None
-                return None
-            values = (box.x, box.y, box.w, box.h) if hasattr(box, "w") else list(box)[:4]
-            value=Rect(*map(int, values))
-            node_batch[1][name]=value
-            return value
-
-        session.recognize_node = recognize_node
+        attach_reward_recognition(context, session)
         detail_dismissed = False
         last_clicked = None
 
@@ -262,7 +282,7 @@ class MailRewardAction(CustomAction):
             # pale card resembles a reward and body clicks open a single mail.
             # A positively identified list outranks visual reward heuristics.
             if (not has_common_reward_title(items)
-                    and recognize_node(ready_node, frame) is not None):
+                    and session.recognize_node(ready_node, frame) is not None):
                 return None
             if detail_dismissed and not has_common_reward_title(items):
                 return None
@@ -285,9 +305,15 @@ class MailRewardAction(CustomAction):
             if (target is None or identity(items, frame) != key
                     or (detail is not None and detail_dismissed)):
                 return False
-            tolerance = max(1, min(previous.width, previous.height, target.width, target.height) * .05)
-            if any(abs(a-b) > tolerance for a, b in zip(asdict(previous).values(), asdict(target).values())):
+            # OCR text boxes expand/contract during the reward sparkle (the
+            # reported Skip varied from 86x38 to 90x41). Verify the common
+            # interior instead of requiring each edge to stay within one pixel.
+            left, top = max(previous.x, target.x), max(previous.y, target.y)
+            right, bottom = min(previous.right, target.right), min(previous.bottom, target.bottom)
+            if (right-left < .7 * max(previous.width, target.width)
+                    or bottom-top < .7 * max(previous.height, target.height)):
                 return False
+            target = Rect(left, top, right-left, bottom-top)
             x, y = target.center
             if not (previous.x <= x < previous.right and previous.y <= y < previous.bottom):
                 return False
@@ -304,7 +330,7 @@ class MailRewardAction(CustomAction):
         def complete(items, frame):
             if _mail_detail_text(items) or has_common_reward_title(items):
                 return False
-            if recognize_node(ready_node, frame) is not None:
+            if session.recognize_node(ready_node, frame) is not None:
                 return True
             # HOME behind a mail overlay is insufficient. Only accept HOME
             # after our verified detail-close click and two clean fresh frames.

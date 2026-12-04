@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Protocol, Sequence
 
 from qjnn_alliance_commission import OcrItem, Rect
+from qjnn_touch import deliberate_tap
 from qjnn_common_popup import (
     CommonPopupKind,
     detect_common_safe_popup,
@@ -354,7 +355,7 @@ def detect_home_life_bits_state(
 ) -> HomeLifeBitsSnapshot | None:
     """Detect legal restart states, ordered from modal to underlying page."""
     if detect_common_safe_popup(frame, items).kind in {
-        CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE,
+        CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE,
     }:
         return None  # Clear the foreground notice before recognizing room controls.
     confident = _confident(items)
@@ -609,6 +610,10 @@ def run_home_life_bits(
     capture: Callable[[str, object], bool] | None = None,
     log: Callable[[str], None] = print,
 ) -> HomeLifeBitsResult:
+    # Import lazily: random-visit detection shares this module's room detector.
+    from qjnn_home_random_visit import prepare_own_room
+    if not prepare_own_room(session, capture=capture, log=log):
+        return HomeLifeBitsResult(False, "VISITING_ROOM", "visiting_room_return_failed")
     legal_states = set(HomeLifeBitsState)
     snapshot = _observe_state(
         session,
@@ -779,7 +784,7 @@ def run_home_life_bits(
             )
         snapshot = _observe_state(
             session,
-            allowed={HomeLifeBitsState.LIFE_BITS_CONFIRM},
+            allowed={HomeLifeBitsState.LIFE_BITS_CONFIRM, HomeLifeBitsState.LIFE_BITS_RUNNING},
             capture=capture,
             failure_state="QJNN_HomeLifeBitsConfirmMissing",
             last_action="select_second_8h_task",
@@ -893,10 +898,7 @@ def _make_runtime_session(context):
 
         @staticmethod
         def click(x: int, y: int) -> None:
-            job = controller.post_click(x, y)
-            job.wait()
-            if hasattr(job, "succeeded") and not job.succeeded:
-                raise RuntimeError(f"小屋生活点滴点击失败：({x}, {y})")
+            deliberate_tap(controller, x, y)
 
         sleep = staticmethod(time.sleep)
         monotonic = staticmethod(time.monotonic)

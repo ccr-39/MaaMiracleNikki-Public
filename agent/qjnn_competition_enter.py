@@ -9,7 +9,8 @@ import cv2
 from app_paths import DATA_ROOT
 from qjnn_alliance_commission import Rect
 from qjnn_alliance_click import alliance_business_click
-from qjnn_common_popup import detect_common_safe_popup, CommonPopupKind
+from qjnn_common_popup import (detect_common_safe_popup, CommonPopupKind,
+                               handle_transient_if_present, GlobalTransientResult)
 from qjnn_competition import find_competition_home
 from qjnn_competition_schedule import (competition_time_restricted, COMPETITION_TIME_NOTICE,
                                        CompetitionTimeRestricted)
@@ -120,8 +121,15 @@ def first_suit(items,frame):
     return Rect(first.x+margin,first.y+margin,first.width-2*margin,first.height-2*margin)
 
 
-def snapshot(session):
-    frame=session.capture_frame();return frame,session.recognize_text(frame)
+def snapshot(session, *, dismiss_popups=False):
+    frame=session.capture_frame();items=session.recognize_text(frame)
+    if dismiss_popups and detect_common_safe_popup(frame,items).matched:
+        if competition_time_restricted():
+            raise CompetitionTimeRestricted
+        result,frame,items=handle_transient_if_present(session,frame,items)
+        if result is not GlobalTransientResult.HANDLED_POPUP:
+            raise RuntimeError('registration popup did not clear')
+    return frame,items
 
 
 def stable_click(session,selector,before=None):
@@ -134,10 +142,10 @@ def stable_click(session,selector,before=None):
     def confirm():
         if competition_time_restricted():
             raise CompetitionTimeRestricted
-        frame,items=snapshot(session);old=target(items,frame)
+        frame,items=snapshot(session,dismiss_popups=True);old=target(items,frame)
         if old is None:return None
         session.sleep(.5)
-        frame,items=snapshot(session);new=target(items,frame)
+        frame,items=snapshot(session,dismiss_popups=True);new=target(items,frame)
         if new is None or any(abs(a-b)>3 for a,b in zip((old.x,old.y,old.width,old.height),(new.x,new.y,new.width,new.height))):return None
         if competition_time_restricted():
             raise CompetitionTimeRestricted
@@ -149,7 +157,7 @@ def stable_click(session,selector,before=None):
 def wait(session,predicate):
     previous=None
     for _ in range(30):
-        frame,items=snapshot(session);value=predicate(items,frame)
+        frame,items=snapshot(session,dismiss_popups=True);value=predicate(items,frame)
         if value is not None and value==previous:return frame,items,value
         previous=value;session.sleep(.4)
     return None

@@ -20,7 +20,7 @@ class TaskSpec:
 # 审计依据：interface.json 的正式声明、对应 Pipeline，以及完整日常 CustomAction。
 # 不注册 StartAndSignin、联盟委托/图书馆、小屋生活点滴/拜访等组合或内部入口。
 _BASE_TASKS = (
-    TaskSpec("启动", "QJNN_StartAndEnterHome", 1, True, "启动游戏，登录需手动完成。", "10_startup.json"),
+    TaskSpec("启动", "QJNN_StartAndEnterHome", 1, True, "启动游戏，登录需手动完成。目前仅支持浅空悠歌主题；所有正式任务检测到陌生主题主页时，都会自动切换并返回 P2 后继续。", "10_startup.json"),
     TaskSpec("签到", "QJNN_Signin", 2, True, "领取签到奖励。", "30_signin.json"),
     TaskSpec("搭配师联盟", "QJNN_AllianceDaily", 4, True, "完成委托和图书馆日常。", "85_alliance_daily.json"),
     TaskSpec("搭配竞技场", "QJNN_ArenaDaily", 5, True, "完成免费竞技场挑战。", "86_arena.json"),

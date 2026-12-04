@@ -14,18 +14,24 @@
         "threshold": 0.7
     },
     "QJNN_CommonPopupRuntime": {
-        "recognition": "OCR",
-        "expected": [
-            "新成就达成",
-            "学会新技能"
+        "recognition": "Or",
+        "any_of": [
+            "QJNN_CommonAchievementTitleOcr",
+            {
+                "recognition": "OCR",
+                "expected": ["^\\s*自\\s*动\\s*播\\s*放[\\s▶►▷▸>ⅡI‖∥|⏸]*$"],
+                "threshold": 0.85
+            },
+            {
+                "recognition": "OCR",
+                "expected": ["^\\s*(确\\s*[定认]|取\\s*消)\\s*$"],
+                "threshold": 0.85
+            },
+            {
+                "recognition": "Custom",
+                "custom_recognition": "qjnn_home_theme_needed"
+            }
         ],
-        "roi": [
-            90,
-            220,
-            540,
-            260
-        ],
-        "threshold": 0.7,
         "action": "Custom",
         "custom_action": "qjnn_common_popup_runtime",
         "on_error": [

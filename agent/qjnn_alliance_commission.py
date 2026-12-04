@@ -43,7 +43,7 @@ ALLIANCE_PAGE_WAIT_SECONDS = 0.8
 ALLIANCE_SETTLEMENT_TIMEOUT_SECONDS = 20.0
 ALLIANCE_SETTLEMENT_POLL_SECONDS = 0.5
 ALLIANCE_POST_SETTLEMENT_TIMEOUT_SECONDS = 10.0
-ALLIANCE_MAX_COMMISSION_LOOPS = 5
+ALLIANCE_MAX_COMMISSION_LOOPS = 99
 COMMISSION_BACK_THRESHOLD = 0.80
 COMMISSION_SEARCH_SWIPES = (
     (450, 1150, 450, 550), (450, 550, 450, 1150),
@@ -208,16 +208,34 @@ def find_alliance_home(items: list[OcrItem], frame) -> tuple[Rect, Rect] | None:
     title_roi = _scaled_roi(ALLIANCE_TITLE_ROI, width, height)
     entry_roi = _scaled_roi(ALLIANCE_COMMISSION_ENTRY_ROI, width, height)
     title = find_text_box(items, "搭配师联盟", roi=title_roi)
-    commission = find_text_box(items, "委托", roi=entry_roi)
+    candidates = [item.box for item in items if item.score >= .85
+                  and _normalize_text(item.text) == "委托"
+                  and _box_in_roi(item.box, entry_roi)]
+    commission = candidates[0] if len(candidates) == 1 else None
     if title is None or commission is None:
         return None
     return title, commission
 
 
+def alliance_commission_icon_target(items, frame):
+    home = find_alliance_home(items, frame)
+    if home is None:
+        return None
+    # The caption sits between the two button rows. Its lower edge can hit
+    # the battle button; aim inside the commission icon above its own caption.
+    height, width = frame.shape[:2]
+    x, y = home[1].center
+    y -= round(130 * height / 1600)
+    radius = max(3, round(24 * width / 900))
+    return Rect(x-radius, y-radius, radius*2, radius*2), "commission_icon"
+
+
 def parse_remaining_count(items: list[OcrItem], frame) -> int | None:
     height, width = frame.shape[:2]
     roi = _scaled_roi(COMMISSION_REMAINING_ROI, width, height)
-    pattern = re.compile(r"今日剩余次数:?([0-5])/5(?!\d)")
+    # The account's plus button can cover the denominator (OCR: "10/").
+    # Read the visible numerator; never infer or purchase additional attempts.
+    pattern = re.compile(r"今日剩余次数:?([0-9]{1,2})/(?:[0-9]{1,2})?(?!\d)")
     candidates = [item for item in items if item.score >= .8 and _box_in_roi(item.box, roi)]
     counts = set()
     for item in candidates:
@@ -261,13 +279,34 @@ def find_in_progress_box(items: list[OcrItem], frame) -> Rect | None:
 
 
 def find_complete_box(items: list[OcrItem], frame, remaining_count: int) -> Rect | None:
-    if remaining_count not in {1, 2, 3, 4, 5}:
+    if not 1 <= remaining_count <= 99:
         return None
     height, width = frame.shape[:2]
     roi = _scaled_roi(COMMISSION_COMPLETE_ROI, width, height)
     boxes = [i.box for i in items if i.score >= .8 and _normalize_text(i.text) == f"完成{remaining_count}次"
              and _box_in_roi(i.box,roi)]
     return boxes[0] if len(boxes)==1 else None
+
+
+def find_bulk_complete_button(items, frame):
+    """Use the second completion button's own label, independent of quota."""
+    height, width = frame.shape[:2]
+    roi = _scaled_roi(COMMISSION_COMPLETE_ROI, width, height)
+    buttons = {}
+    for item in items:
+        match = re.fullmatch(r"完成([0-9]{1,2})次", _normalize_text(item.text))
+        if item.score >= .8 and match and _box_in_roi(item.box, roi) and int(match[1]) > 0:
+            buttons[item.box] = int(match[1])
+    ordered = sorted(buttons.items(), key=lambda pair: pair[0].x)
+    if len(ordered) == 2:
+        (first, first_count), (second, count) = ordered
+        if (first_count == 1 and first.right < second.x
+                and abs(first.center[1] - second.center[1]) <= max(first.height, second.height)):
+            return second, count
+    if len(ordered) == 1 and ordered[0][1] == 1 and parse_remaining_count(items, frame) == 1:
+        # The bulk button disappears when only one attempt remains.
+        return ordered[0]
+    return None
 
 
 def complete_one_is_gray(frame, box: Rect) -> bool:
@@ -289,6 +328,8 @@ def complete_one_is_gray(frame, box: Rect) -> bool:
 
 def detail_popup_visible(items: list[OcrItem]) -> bool:
     return special_confirmation_visible(items) or any(
+        i.score >= .8 and re.fullmatch(r"完成[0-9]{1,2}次", _normalize_text(i.text))
+        for i in items) or any(
         find_text_box(items, target) is not None
         for target in ("完成1次", "完成2次", "完成3次", "完成4次", "完成5次", "接受", "委托已完成")
     )
@@ -300,7 +341,7 @@ def special_confirmation_visible(items):
 
 def parse_short_completion(items, frame, available):
     """Two independent counts and a geometrically confirmed cancel/OK modal."""
-    if not 1 <= available <= 5:
+    if not 1 <= available <= 99:
         return None
     h, w = frame.shape[:2]
     roi = _scaled_roi((120, 400, 660, 830), w, h)
@@ -317,16 +358,16 @@ def parse_short_completion(items, frame, available):
     texts = [("".join(_normalize_text(v.text) for v in sorted(row, key=lambda i:i.box.x)), row)
              for row in lines]
     first = [(int(m[1]), row) for text, row in texts
-             if (m := re.fullmatch(r"快速过关([1-5])次即可完成委托[。！!]?", text))]
+             if (m := re.fullmatch(r"快速过关([0-9]{1,2})次即可完成委托[。！!]?", text))]
     second = [(int(m[1]), row) for text, row in texts
-              if (m := re.fullmatch(r"是否只快速完成([1-5])次[?？]?", text))]
+              if (m := re.fullmatch(r"是否只快速完成([0-9]{1,2})次[?？]?", text))]
     confirms = [i for i in values if _normalize_text(i.text) == "确定"]
     cancels = [i for i in values if _normalize_text(i.text) == "取消"]
     if len(first) != 1 or len(second) != 1 or len(confirms) != 1 or len(cancels) != 1:
         return None
     count = first[0][0]
     ok, cancel = confirms[0].box, cancels[0].box
-    if (count != second[0][0] or count > available or cancel.right >= ok.x
+    if (count != second[0][0] or not 1 <= count <= available or cancel.right >= ok.x
             or abs(cancel.center[1] - ok.center[1]) > max(cancel.height, ok.height)
             or max(v.box.bottom for v in first[0][1] + second[0][1]) >= min(ok.y, cancel.y)):
         return None
@@ -345,30 +386,39 @@ def _inset(box):
     return Rect(box.x + margin, box.y + margin, box.width - 2*margin, box.height - 2*margin)
 
 
-def _stable_commission_click(session, selector, *, deadline=None, position_tolerance=0):
-    """Stable pair followed by a fresh recheck after the unchanged random delay."""
+def _stable_commission_click(session, selector, *, deadline=None, position_tolerance=0,
+                             retry_missing=None, settle_retries=0):
+    """Stable pair followed by a fresh recheck after the pre-click delay."""
     from qjnn_common_popup import detect_common_safe_popup, handle_transient_if_present, GlobalTransientResult
     from qjnn_home_random_visit import home_random_visit_loading_classifier
     capture = getattr(session, "capture_confirmation_frame", session.capture_frame)
     def observe():
-        if deadline is not None and session.monotonic() >= deadline:
-            return None
-        frame = capture()
-        items = session.recognize_text(frame)
-        if detect_common_safe_popup(frame, items).matched:
-            transient, frame, items = handle_transient_if_present(session, frame, items)
-            if transient is not GlobalTransientResult.HANDLED_POPUP:
+        for attempt in range(ALLIANCE_OCR_ATTEMPTS):
+            if deadline is not None and session.monotonic() >= deadline:
                 return None
-        if (deadline is not None and session.monotonic() >= deadline
-                or home_random_visit_loading_classifier(items, frame)):
-            return None
-        result = selector(items, frame)
-        if result is not None:
-            box = result[0]
-            h,w = frame.shape[:2]
-            if not (0 <= box.x < box.right <= w and 0 <= box.y < box.bottom <= h):
+            frame = capture()
+            items = session.recognize_text(frame)
+            if detect_common_safe_popup(frame, items).matched:
+                transient, frame, items = handle_transient_if_present(session, frame, items)
+                if transient is not GlobalTransientResult.HANDLED_POPUP:
+                    return None
+            if (deadline is not None and session.monotonic() >= deadline
+                    or home_random_visit_loading_classifier(items, frame)):
                 return None
-        return result
+            result = selector(items, frame)
+            if result is not None:
+                box = result[0]
+                h,w = frame.shape[:2]
+                if not (0 <= box.x < box.right <= w and 0 <= box.y < box.bottom <= h):
+                    return None
+                return result
+            # Only the active map label opts into retries. Keep the same-map
+            # and count evidence; never authorize a click from partial text.
+            if (retry_missing is None or not retry_missing(items, frame)
+                    or attempt + 1 == ALLIANCE_OCR_ATTEMPTS):
+                return None
+            session.sleep(ALLIANCE_OCR_RETRY_WAIT_SECONDS)
+        return None
     def same(a, b):
         if a is None or b is None or a[1] != b[1]:
             return False
@@ -385,13 +435,30 @@ def _stable_commission_click(session, selector, *, deadline=None, position_toler
     first = observe()
     if first is None:
         return False
+    def settled(anchor):
+        for attempt in range(settle_retries + 1):
+            candidate = observe()
+            if same(anchor, candidate):
+                return candidate
+            # A transient animated OCR box can move its bottom edge while
+            # still covering the same node. Wait for the original position
+            # to return; never increase the accepted click tolerance.
+            if candidate is None or candidate[1] != anchor[1]:
+                return None
+            a, b = anchor[0], candidate[0]
+            if not (a.x < b.right and b.x < a.right
+                    and a.y < b.bottom and b.y < a.bottom):
+                return None
+            if attempt < settle_retries:
+                session.sleep(ALLIANCE_OCR_RETRY_WAIT_SECONDS)
+        return None
     session.sleep(ALLIANCE_SETTLEMENT_POLL_SECONDS)
-    second = observe()
-    if not same(first, second):
+    second = settled(first)
+    if second is None:
         return False
     def confirm():
-        fresh = observe()
-        return fresh[0] if same(second, fresh) else None
+        fresh = settled(second)
+        return fresh[0] if fresh is not None else None
     return alliance_business_click(session, *second[0].center, confirm=confirm)
 
 
@@ -634,7 +701,8 @@ def exit_commission_map(
 
     _click_reference_point(session, frame, COMMISSION_BACK_CLICK_POINT)
     session.sleep(ALLIANCE_PAGE_WAIT_SECONDS)
-    home = _retry_snapshot(session, find_alliance_home)
+    home = _poll_snapshot(session, find_alliance_home, timeout=15.0,
+                          interval=ALLIANCE_OCR_RETRY_WAIT_SECONDS)
     if home is None:
         log("返回后未确认搭配师联盟首页")
         return False
@@ -663,7 +731,10 @@ def run_alliance_commission_map(
                 return "feature_locked"
         return None
     for loop_index in range(1, ALLIANCE_MAX_COMMISSION_LOOPS + 2):
-        map_state = _retry_snapshot(session, map_or_locked)
+        # Entry/settlement transitions can still show the previous page after
+        # the first capture. Wait for count evidence without repeating input.
+        map_state = _poll_snapshot(session, map_or_locked, timeout=15.0,
+                                   interval=ALLIANCE_OCR_RETRY_WAIT_SECONDS)
         if map_state is None:
             log("委托地图未识别到今日剩余次数")
             return AllianceCommissionResult(False, last_remaining, loop_index - 1, "remaining_not_found")
@@ -675,7 +746,7 @@ def run_alliance_commission_map(
         if expected_remaining is not None and last_remaining != expected_remaining:
             log("[AllianceCommission] remaining count changed unexpectedly; no repeat clear")
             return AllianceCommissionResult(False,last_remaining,loop_index-1,"remaining_mismatch")
-        log(f"今日剩余次数：{last_remaining}/5")
+        log(f"今日剩余次数：{last_remaining}")
 
         if last_remaining == 0:
             if detail_popup_visible(map_items):
@@ -743,25 +814,32 @@ def run_alliance_commission_map(
             if not (area.x+radius <= x <= area.right-radius and area.y+radius <= y <= area.bottom-radius):
                 return None
             return Rect(x-radius,y-radius,2*radius,2*radius),last_remaining
-        # A 5-reference-pixel allowance (4px at 720p) fits well inside the
-        # 12-reference-pixel node safety radius. The final click still uses
-        # the newly recognized position, never the original search frame.
-        node_tolerance = max(1, round(5 * min(map_frame.shape[:2]) / 900))
-        if not _stable_commission_click(session, active_target, position_tolerance=node_tolerance):
+        # OCR can contract the full label by 9px and move its left edge 2px
+        # at 720p, shifting its center by 7px while the node stays still.
+        # Allow 10 reference pixels, inside the 12-reference-pixel node
+        # radius. Text, map and remaining count must still match; the click
+        # uses the freshly recognized position.
+        node_tolerance = max(1, round(10 * min(map_frame.shape[:2]) / 900))
+        def missing_active_label(items, frame):
+            return (detect_commission_map(items, frame) == last_remaining
+                    and find_in_progress_box(items, frame) is None)
+        if not _stable_commission_click(session, active_target, position_tolerance=node_tolerance,
+                                        retry_missing=missing_active_label, settle_retries=3):
             log("[AllianceCommission] active_stage_changed: map/count/target stability check rejected; no click")
             return AllianceCommissionResult(False,last_remaining,loop_index-1,"active_stage_changed")
         session.sleep(ALLIANCE_PAGE_WAIT_SECONDS)
 
-        detail = _retry_snapshot(
+        detail = _poll_snapshot(
             session,
             lambda items, frame: None if completed_commission_detail(items,frame)
-                else find_complete_box(items, frame, last_remaining),
+                else find_bulk_complete_button(items, frame),
+            timeout=15.0, interval=ALLIANCE_OCR_RETRY_WAIT_SECONDS,
         )
         if detail is None:
-            log(f"关卡详情未识别到完成{last_remaining}次；不点击其他完成按钮")
+            log("关卡详情未识别到第二个完成X次按钮")
             return AllianceCommissionResult(False, last_remaining, loop_index - 1, "complete_button_not_found")
-        detail_frame, _, complete_box = detail
-        if last_remaining == 1:
+        detail_frame, _, (complete_box, batch_count) = detail
+        if batch_count == 1:
             if complete_one_is_gray(detail_frame, complete_box):
                 log("完成1次按钮为灰色不可用状态；拒绝点击")
                 return AllianceCommissionResult(
@@ -770,27 +848,30 @@ def run_alliance_commission_map(
                     loop_index - 1,
                     "complete_one_disabled",
                 )
-            log("已确认地图剩余 1/5，点击完成1次")
+            log("已确认可用的完成1次按钮，点击完成1次")
         else:
-            log(f"点击完成{last_remaining}次")
+            log(f"点击完成{batch_count}次")
         if capture is not None:
             capture("QJNN_AllianceCommissionDetailActive", detail_frame)
         def quick_target(items, frame):
             if (completed_commission_detail(items,frame) or special_confirmation_visible(items)
                     or parse_remaining_count(items,frame) != last_remaining):
                 return None
-            box = find_complete_box(items,frame,last_remaining)
-            if box is None or (last_remaining==1 and complete_one_is_gray(frame,box)):
+            current = find_bulk_complete_button(items, frame)
+            if current is None or current[1] != batch_count:
+                return None
+            box = current[0]
+            if batch_count==1 and complete_one_is_gray(frame,box):
                 return None
             return _inset(box),last_remaining
         if not _stable_commission_click(session, quick_target):
             return AllianceCommissionResult(False,last_remaining,loop_index-1,"quick_target_changed")
-        spent = [last_remaining]
+        spent = [min(batch_count, last_remaining)]
         settlement_state = run_alliance_commission_settlement_flow(
             session,
             log=log,
             capture=capture,
-            available_count=last_remaining,
+            available_count=min(batch_count, last_remaining),
             confirmed_runs=lambda n:spent.__setitem__(0,n),
         )
         if settlement_state != "map":
@@ -813,9 +894,10 @@ def run_alliance_commission_from_home(
     if home is None:
         log("未确认当前为搭配师联盟首页")
         return AllianceCommissionResult(False, None, 0, "alliance_home_not_found")
-    _, _, (_, commission_box) = home
     log("当前页面：搭配师联盟首页；进入委托")
-    alliance_business_click(session, *commission_box.center)
+    if not _stable_commission_click(session, alliance_commission_icon_target,
+                                    position_tolerance=3):
+        return AllianceCommissionResult(False, None, 0, "commission_entry_changed")
     session.sleep(ALLIANCE_PAGE_WAIT_SECONDS)
     return run_alliance_commission_map(session, log=log, capture=capture)
 
@@ -831,7 +913,7 @@ def run_alliance_commission_resume(
         log("无法确认当前为可恢复的委托章节页；零点击停止")
         return AllianceCommissionResult(False, None, 0, "commission_resume_unknown")
     _, _, remaining = map_state
-    log(f"恢复入口：已在委托章节页，今日剩余次数 {remaining}/5")
+    log(f"恢复入口：已在委托章节页，今日剩余次数 {remaining}")
     return run_alliance_commission_map(session, log=log, capture=capture)
 
 

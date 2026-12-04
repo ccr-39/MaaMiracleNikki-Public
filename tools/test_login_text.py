@@ -8,7 +8,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "agent")]
-from qjnn_login import LoginTextReader, login_screen_evidence
+from qjnn_login import LoginTextReader, login_screen_evidence, update_prompt_evidence
+
+
+@pytest.mark.parametrize("texts,expected", [
+    (["检测到有新版本", "更新包大小:11.431兆", "确 定"], True),
+    (["检测到有新版本", "确定"], False),
+    (["更新包大小:11.431兆", "确定"], False),
+    (["检测到有新版本", "更新包大小:11.431兆"], False),
+])
+def test_update_dialog_requires_title_size_and_confirm(texts, expected):
+    assert update_prompt_evidence(np.zeros((1280, 720, 3), np.uint8),
+                                 lambda _: texts) is expected
 
 
 @pytest.mark.parametrize("label", ["QQ 登录", "微信登录", "微 信 登 录"])
@@ -26,6 +37,21 @@ def test_either_provider_needs_title_controls(label):
 def test_partial_evidence_cannot_be_treated_as_a_safe_negative(responses, expected):
     values = iter(responses)
     assert login_screen_evidence(np.zeros((1280, 720, 3), np.uint8), lambda _: next(values)) is expected
+
+
+def test_in_game_settings_logout_does_not_start_privacy_wait():
+    values = iter([['退出登录'], ['设置'], ['更换界面主题', '游戏修复', '兑换码']])
+    assert login_screen_evidence(np.zeros((1280, 720, 3), np.uint8), lambda _: next(values)) is False
+
+
+def test_logout_text_without_settings_evidence_stays_unconfirmed():
+    values = iter([['退出登录'], [], ['游戏修复']])
+    assert login_screen_evidence(np.zeros((1280, 720, 3), np.uint8), lambda _: next(values)) is None
+
+
+def test_real_login_is_not_overridden_by_logout_text():
+    values = iter([['QQ登录', '退出登录'], ['设置', '修复', '清除']])
+    assert login_screen_evidence(np.zeros((1280, 720, 3), np.uint8), lambda _: next(values)) is True
 
 
 @pytest.fixture(scope="module")

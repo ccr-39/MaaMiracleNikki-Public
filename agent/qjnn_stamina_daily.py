@@ -73,6 +73,7 @@ class Result:
 
 
 def theme_dialog(items, frame, *, log=None):
+    """Select the second radio row; theme names never participate in selection."""
     if not _find(items, "自定义主题", frame, (250, 350, 400, 120)):
         return None
     confirm = _find(items, "确定", frame, (450, 850, 260, 170))

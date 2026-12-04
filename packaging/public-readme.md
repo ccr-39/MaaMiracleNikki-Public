@@ -1,10 +1,12 @@
 # MaaMiracleNikki Windows 使用说明
 
-下载 [v0.1.2-rc.2 Windows 测试版](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/tag/v0.1.2-rc.2)，通过中文图形界面选择《奇迹暖暖》国服日常任务。
+下载 [v0.1.2-rc.3 Windows 测试版](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/tag/v0.1.2-rc.3)，通过中文图形界面选择《奇迹暖暖》国服日常任务。
+
+本版为 Pre-release。游戏局部识别模板的再分发授权尚未确认，详见素材声明；本项目不声明获得官方授权。
 
 ![MMN 主界面：默认未选任务、未配置设备，运行日志为空](../docs/images/main-window.png)
 
-[Windows ZIP](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaMiracleNikki-Windows-x64.zip) · [SHA256 校验文件](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.2/MaaMiracleNikki-Windows-x64.zip.sha256)
+[Windows ZIP](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.3/MaaMiracleNikki-Windows-x64.zip) · [SHA256 校验文件](https://github.com/ccr-39/MaaMiracleNikki-Public/releases/download/v0.1.2-rc.3/MaaMiracleNikki-Windows-x64.zip.sha256)
 
 校验时打开保存 ZIP 的下载文件夹，在资源管理器地址栏输入 `powershell` 并回车，执行以下命令。将输出的 `Hash` 与同版 `.sha256` 文件中的值比较，应完全一致（忽略大小写）：
 

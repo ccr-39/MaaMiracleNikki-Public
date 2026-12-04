@@ -83,8 +83,8 @@ PAGE_WAIT_SECONDS = 0.8
 POLL_WAIT_SECONDS = 0.5
 PURCHASE_SETTLEMENT_TIMEOUT_SECONDS = 20.0
 TOP_BACK_THRESHOLD = 0.80
-DREAMWEAVER_PRE_CLICK_DELAY_MIN = 0.6
-DREAMWEAVER_PRE_CLICK_DELAY_MAX = 0.9
+DREAMWEAVER_PRE_CLICK_DELAY_MIN = 0.5
+DREAMWEAVER_PRE_CLICK_DELAY_MAX = 0.7
 
 
 class SlotState(str, Enum):
@@ -155,6 +155,7 @@ class AcquisitionResult:
 class FloatIslandSnapshot:
     state: FloatIslandState
     explore_once_box: Rect
+    free_remaining: int | None = None
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,13 @@ def find_p3_entry(items: list[OcrItem], frame) -> Rect | None:
         return whole
     first, second = _find(area, "织梦人"), _find(area, "学会")
     return first.union(second) if first and second else None
+
+
+def _partial_p3_entry(items, frame):
+    # The second animated line may disappear from one OCR result. Re-read
+    # only while the same HOME P3 and first line remain positively identified.
+    return (_home_page(frame) == 'P3'
+            and _find(_items_in(items, frame, P3_ENTRY_ROI), '织梦人') is not None)
 
 
 def find_commission_menu_entry(items: list[OcrItem], frame) -> Rect | None:
@@ -657,13 +665,14 @@ def detect_float_island(items: list[OcrItem], frame) -> FloatIslandSnapshot | No
         return None
     status_items = _items_in(items, frame, FLOAT_ISLAND_LEFT_STATUS_ROI)
     normalized = "".join(_normalize(item.text) for item in status_items)
-    if re.search(r"免费领取1/1", normalized):
-        state = FloatIslandState.FREE
+    free = re.search(r"免费领取([0-9]+)/[0-9]+", normalized)
+    if free is not None:
+        state = FloatIslandState.FREE if int(free[1]) > 0 else FloatIslandState.PAID
     elif re.search(r"花费|消耗|钻石", normalized):
         state = FloatIslandState.PAID
     else:
         state = FloatIslandState.UNKNOWN
-    return FloatIslandSnapshot(state, left_action)
+    return FloatIslandSnapshot(state, left_action, int(free[1]) if free is not None else None)
 
 
 def detect_dreamweaver_entry_state(
@@ -722,20 +731,25 @@ def _wait_before_click(
 
 
 def _business_click(session: CommissionSession, x: int, y: int, *, confirm=None,
-                    position_tolerance=3) -> bool:
+                    position_tolerance=3, retry_missing=None) -> bool:
     _wait_before_click(session)
     if confirm is not None:
         previous = None
         for index in range(2):
-            fresh_frame = session.capture_frame()
-            fresh_items = session.recognize_text(fresh_frame)
-            if (home_random_visit_loading_classifier(fresh_items, fresh_frame)
-                    or detect_common_safe_popup(fresh_frame, fresh_items).kind
-                    in {CommonPopupKind.ACHIEVEMENT, CommonPopupKind.SKILL_UNLOCK}):
-                return False
-            target = confirm(fresh_items, fresh_frame)
-            if target is None:
-                return False
+            for attempt in range(3):
+                fresh_frame = session.capture_frame()
+                fresh_items = session.recognize_text(fresh_frame)
+                if (home_random_visit_loading_classifier(fresh_items, fresh_frame)
+                        or detect_common_safe_popup(fresh_frame, fresh_items).kind
+                        in {CommonPopupKind.ACHIEVEMENT, CommonPopupKind.SKILL_UNLOCK}):
+                    return False
+                target = confirm(fresh_items, fresh_frame)
+                if target is not None:
+                    break
+                if (attempt == 2 or retry_missing is None
+                        or not retry_missing(fresh_items, fresh_frame)):
+                    return False
+                session.sleep(POLL_WAIT_SECONDS)
             if previous is not None:
                 tolerance = max(2, round(position_tolerance * fresh_frame.shape[1] / 720))
                 if any(abs(a-b) > tolerance for a, b in zip(
@@ -937,7 +951,8 @@ def _restore_commission(session):
             entry = _poll(session, find_p3_entry)
             if entry is None:
                 return False
-            if not _business_click(session, *entry[2].center, confirm=find_p3_entry):
+            if not _business_click(session, *entry[2].center, confirm=find_p3_entry,
+                                   position_tolerance=8, retry_missing=_partial_p3_entry):
                 return False
         elif state is DreamweaverEntryState.DREAMWEAVER_MAIN:
             entry = _poll(session, find_commission_menu_entry)
@@ -1416,9 +1431,8 @@ def _wait_float_island_reward_transition(session, *, deadline, require_reward, l
         frame = session.capture_frame()
         items = session.recognize_text(frame)
         state = _float_island_reward_or_page(items, frame)
-        returned_paid = (isinstance(state, tuple) and state[0] == "page"
-                         and state[1].state is FloatIslandState.PAID)
-        if state == "reward" or (not require_reward and returned_paid):
+        returned_page = isinstance(state, tuple) and state[0] == "page"
+        if state == "reward" or (not require_reward and returned_page):
             return frame, items, state
         phase = "Loading" if home_random_visit_loading_classifier(items, frame) else "transition"
         log(f"[DreamweaverCommission] awaiting float island reward: {phase}")
@@ -1488,6 +1502,7 @@ def continue_float_island(
             return FloatIslandResult(False, False, "float_island_not_confirmed")
         log("[DreamweaverCommission] float island confirmed")
     free_claimed = reward_already_closed
+    previous_free_remaining = None
 
     while True:
         frame, _, state = current
@@ -1502,22 +1517,31 @@ def continue_float_island(
         if state.state is FloatIslandState.UNKNOWN:
             log("[DreamweaverCommission] float island left status unknown; SafeStop")
             return FloatIslandResult(False, free_claimed, "float_island_status_unknown")
-        if free_claimed:
+        if free_claimed and (state.free_remaining is None or
+                previous_free_remaining is not None and state.free_remaining >= previous_free_remaining):
             log("[DreamweaverCommission] free state remained after claim; refusing a second exploration")
             return FloatIslandResult(False, True, "float_island_free_state_stale")
 
-        # This fresh snapshot confirms the page, FREE 1/1 status and the left
+        # This fresh snapshot confirms the page, remaining free uses and the left
         # 探索一次 button in one frame. The right-side 探索十次 is never selected.
         log("[DreamweaverCommission] claiming one free float island exploration")
+        confirmed_free_remaining = [None]
         def confirm_free(items, current_frame):
             if is_reward(items):
                 return None
             current_state = detect_float_island(items, current_frame)
-            return (current_state.explore_once_box if current_state is not None
-                    and current_state.state is FloatIslandState.FREE else None)
+            if current_state is None or current_state.state is not FloatIslandState.FREE:
+                return None
+            if confirmed_free_remaining[0] is None:
+                # Initial full-page OCR can misread 2/2 as 1/2. Both fresh
+                # pre-click frames must agree on a positive free count.
+                confirmed_free_remaining[0] = current_state.free_remaining
+            return (current_state.explore_once_box
+                    if current_state.free_remaining == confirmed_free_remaining[0] else None)
         if not _business_click(session, *state.explore_once_box.center, confirm=confirm_free):
             return FloatIslandResult(False, False, "float_island_free_button_unstable")
         free_claimed = True
+        previous_free_remaining = confirmed_free_remaining[0]
         reward_deadline = session.monotonic() + FLOAT_ISLAND_REWARD_TIMEOUT_SECONDS
         session.sleep(PAGE_WAIT_SECONDS)
 
@@ -1666,7 +1690,8 @@ def run_dreamweaver_commission(
         log("[DreamweaverCommission] entering dreamweaver")
         # The animated two-line HOME label changes OCR width by 5px at 720p.
         # Keep this tolerance local to navigation, away from paid controls.
-        if not _business_click(session, *entry.center, confirm=find_p3_entry, position_tolerance=8):
+        if not _business_click(session, *entry.center, confirm=find_p3_entry, position_tolerance=8,
+                               retry_missing=_partial_p3_entry):
             return DreamweaverCommissionResult(False, 0, "dreamweaver_entry_unstable")
         session.sleep(PAGE_WAIT_SECONDS)
         menu = _poll_read_only(session, find_commission_menu_entry)
@@ -1722,7 +1747,8 @@ def run_dreamweaver_commission(
             return DreamweaverCommissionResult(False, 0, "dreamweaver_entry_not_found")
         frame, _, entry = p3
         log("[DreamweaverCommission] entering dreamweaver")
-        if not _business_click(session, *entry.center, confirm=find_p3_entry, position_tolerance=8):
+        if not _business_click(session, *entry.center, confirm=find_p3_entry, position_tolerance=8,
+                               retry_missing=_partial_p3_entry):
             return DreamweaverCommissionResult(False, 0, "dreamweaver_entry_unstable")
         session.sleep(PAGE_WAIT_SECONDS)
         main = _poll(session, lambda items, current: True if is_dreamweaver_main(items, current) else None)

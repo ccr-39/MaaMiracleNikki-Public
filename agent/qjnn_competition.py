@@ -17,6 +17,7 @@ from qjnn_competition_schedule import competition_time_restricted, COMPETITION_T
 from qjnn_home import detect_home_page
 from qjnn_home_navigation import navigate_home_page
 from qjnn_state_recovery import detect_entry_state
+from qjnn_touch import deliberate_tap
 
 try:
     from maa.custom_action import CustomAction
@@ -1443,10 +1444,7 @@ def _make_runtime_session(context):
 
         @staticmethod
         def click(x: int, y: int) -> None:
-            job = controller.post_click(x, y)
-            job.wait()
-            if hasattr(job, "succeeded") and not job.succeeded:
-                raise RuntimeError(f"搭配评选赛点击失败：({x}, {y})")
+            deliberate_tap(controller, x, y)
 
         sleep = staticmethod(time.sleep)
         monotonic = staticmethod(time.monotonic)

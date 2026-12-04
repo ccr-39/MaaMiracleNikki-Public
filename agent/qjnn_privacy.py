@@ -10,7 +10,7 @@ from maa.custom_recognition import CustomRecognition
 from maa.tasker import Tasker
 
 from qjnn_foreground import focused_package, launcher_package
-from qjnn_login import LoginTextReader, login_screen_evidence
+from qjnn_login import LoginTextReader, login_screen_evidence, update_prompt_evidence
 from app_paths import RESOURCE_ROOT
 
 
@@ -103,6 +103,7 @@ def wait_for_safe_game_screen(
     deadline = monotonic() + timeout_seconds
     started_at = monotonic()
     privacy_transition_reported = False
+    update_reader = LoginTextReader()
 
     def pause(seconds):
         end = min(deadline, monotonic() + seconds)
@@ -133,6 +134,18 @@ def wait_for_safe_game_screen(
                 continue
             if not cancelled() and _matches(frame, template, threshold) and not cancelled():
                 return node_name
+
+        # Loading can enter this wait before the update dialog appears. Let
+        # the startup pipeline see that dialog instead of waiting for a title
+        # button which cannot appear until the update has been confirmed.
+        if current_package == game_package and not cancelled():
+            try:
+                update = update_prompt_evidence(frame, update_reader)
+            except Exception:
+                update = False
+            if (update and not cancelled()
+                    and package_resolver(controller) == game_package):
+                return "QJNN_UpdateConfirm"
 
         # Report a third-party transition only when its foreground package is
         # positively identified. Unknown/loading frames are never evidence of
@@ -181,7 +194,10 @@ class LoginPrivacyGuard:
         if package == self.game_package and native is not None:
             # A game-owned login page can appear without changing packages.
             # Never wait and then replay coordinates recognized before login.
-            allowed = self.capture(native, wait_for_login=False) is not None
+            # Reuse only this call's initial package lookup. Capture and OCR
+            # still have their own subsequent foreground checks; no frame or
+            # foreground decision is cached across inputs.
+            allowed = self._capture_for_package(native, package, wait_for_login=False) is not None
         else:
             allowed = bool(package and package not in THIRD_PARTY_PACKAGES
                            and method == "post_start_app"
@@ -192,10 +208,13 @@ class LoginPrivacyGuard:
         return allowed
 
     def capture(self, native, *, wait_for_login=True):
+        package = self._package()
+        return self._capture_for_package(native, package, wait_for_login=wait_for_login)
+
+    def _capture_for_package(self, native, package, *, wait_for_login):
         # Disable framework error captures before obtaining any unknown frame.
         if self.cancelled() or not Tasker.set_save_on_error(False):
             return None
-        package = self._package()
         if not package or self.cancelled():
             return None
         if package in THIRD_PARTY_PACKAGES:

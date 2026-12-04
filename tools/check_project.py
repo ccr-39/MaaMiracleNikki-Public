@@ -580,6 +580,8 @@ def main(argv=None) -> int:
         expected_startup_router = [
             "QJNN_PrivateLoginForeground",
             "QJNN_UpdateConfirm",
+            "QJNN_StartupActivityDismiss",
+            "QJNN_HomeThemeRecovery",
             "QJNN_InGamePage",
             "QJNN_HomeScreenTemplateGate",
             "QJNN_StartButtonTemplateGate",
@@ -614,7 +616,9 @@ def main(argv=None) -> int:
         expected_wait_next = [
             "QJNN_PrivateLoginForeground",
             "QJNN_UpdateConfirm",
+            "QJNN_StartupActivityDismiss",
             "QJNN_LoginScreen",
+            "QJNN_HomeThemeRecovery",
             "QJNN_InGamePage",
             "QJNN_HomeScreenTemplateGate",
             "QJNN_HomeScreen",
@@ -737,6 +741,8 @@ def main(argv=None) -> int:
                 "interval_ms": 1000,
             },
             "next": [
+                "QJNN_StartupActivityDismiss",
+                "QJNN_HomeThemeRecovery",
                 "QJNN_StartButton",
                 "QJNN_EnterGameScreen",
                 "QJNN_HomeScreen",
@@ -865,7 +871,7 @@ def main(argv=None) -> int:
         if any(home_gate.get(k)!=v for k,v in {
                 'recognition':'Custom','custom_recognition':'qjnn_home_any_page',
                 'custom_recognition_param':{'strict':True},'action':'DoNothing',
-                'post_delay':400,'next':['QJNN_HomeStable']}.items()):
+                'post_delay':400,'next':['QJNN_StartupActivityDismiss', 'QJNN_HomeStable']}.items()):
             errors.append('10_startup.json: HOME gate must confirm a real page before the second frame')
         expected_home_stable = {
             "recognition": "Custom",
@@ -938,6 +944,7 @@ def main(argv=None) -> int:
         signin_claim_recognition = ocr_or_template(
             "点击领取", "daily/signin_claim.png", 0.85
         )
+        signin_claim_recognition[0]["roi"] = [210, 470, 500, 480]
 
         expected_signin_nodes = {
             "QJNN_SigninEntryText": {
@@ -995,13 +1002,35 @@ def main(argv=None) -> int:
                 "any_of": signin_claim_recognition,
                 "action": "Click",
                 "target": True,
+                "target_offset": [24, 6, -48, -12],
+                "max_hit": 1,
                 "next": ["QJNN_SigninRewardFlow"],
             },
+            "QJNN_SigninClaimRetry": {
+                "recognition": "Custom",
+                "custom_recognition": "qjnn_signin_state",
+                "custom_recognition_param": {"state": "CLAIMABLE"},
+                "action": "Click",
+                "target": True,
+                "target_offset": [24, 6, -48, -12],
+                "max_hit": 1,
+                "post_delay": 1200,
+                "timeout": 5000,
+                "next": ["QJNN_SigninRewardFlow"],
+                "on_error": ["QJNN_SigninFailure"],
+            },
             "QJNN_SigninClaimGone": {
-                "recognition": "Or",
-                "any_of": signin_claim_recognition,
-                "inverse": True,
+                "recognition": "Custom",
+                "custom_recognition": "qjnn_signin_state",
+                "custom_recognition_param": {"state": "CLAIMED"},
                 "next": ["QJNN_SigninClose"],
+            },
+            "QJNN_SigninMakeupButton": {
+                "recognition": "OCR",
+                "expected": ["立即补签"],
+                "roi": [210, 470, 500, 480],
+                "threshold": 0.7,
+                "action": "DoNothing",
             },
             "QJNN_HomeAfterSignin": {
                 "recognition": "Or",
@@ -1087,6 +1116,7 @@ def main(argv=None) -> int:
             "QJNN_RewardClothesScreen",
             "QJNN_SigninScreenAfterClaim",
             "QJNN_SigninRewardHome",
+            "QJNN_SigninClaimRetry",
         ]
         if not isinstance(reward_flow, dict):
             errors.append("30_signin.json: 缺少 QJNN_SigninRewardFlow")
@@ -1094,7 +1124,7 @@ def main(argv=None) -> int:
             if reward_flow.get("action") != "DoNothing":
                 errors.append("30_signin.json: RewardFlow 本身不得点击")
             if reward_flow.get("next") != expected_reward_candidates:
-                errors.append("30_signin.json: RewardFlow 必须只包含明确奖励/完成状态")
+                errors.append("30_signin.json: RewardFlow 必须优先奖励/完成状态，最后才允许重新确认免费领取并有限重试")
             if reward_flow.get("on_error") != ["QJNN_SigninFailure"]:
                 errors.append("30_signin.json: RewardFlow 未知状态必须进入 SigninFailure")
             timeout = reward_flow.get("timeout")
@@ -1137,8 +1167,8 @@ def main(argv=None) -> int:
             "custom_recognition": "qjnn_signin_state",
             "custom_recognition_param": {"state": "CLAIMED"},
             "action": "DoNothing",
-            "post_delay": 800,
-            "next": ["QJNN_SigninScreen", "QJNN_SigninClaimGone"],
+            "post_delay": 0,
+            "next": ["QJNN_SigninClaimGone", "QJNN_SigninScreen"],
         }
         if not isinstance(screen_after_claim, dict):
             errors.append("30_signin.json: 缺少 SigninScreenAfterClaim")
@@ -1462,7 +1492,7 @@ def main(argv=None) -> int:
             "QJNN_MailRewardResume": {
                 "recognition": "And",
                 "all_of": [
-                    {"recognition": "OCR", "expected": ["^邮箱$"],
+                    {"recognition": "OCR", "expected": ["^[一三]?邮箱$"],
                      "threshold": 0.8, "roi": [120, 120, 480, 140]},
                     {"recognition": "OCR", "expected": ["^恭喜获得$", "^获得奖励$"],
                      "threshold": 0.8, "roi": [120, 240, 480, 180]},
@@ -1500,7 +1530,11 @@ def main(argv=None) -> int:
                 "max_hit": 1,
                 "next": ["QJNN_MailSystemScreen"],
             },
-            "QJNN_MailPageTitle": mail_entry_text,
+            "QJNN_MailPageTitle": {
+                # OCR may merge the left decorative strokes into the title.
+                "recognition": "OCR", "expected": ["^[一三]?邮箱$"],
+                "threshold": 0.8, "roi": [120, 120, 480, 140],
+            },
             "QJNN_MailSystemTabText": mail_system_text,
             "QJNN_MailSystemPendingBadge": {
                 "recognition": "ColorMatch",
@@ -1995,8 +2029,8 @@ def main(argv=None) -> int:
         encoding="utf-8"
     )
     required_foreground_fragments = {
-        '"activity", "activities"': "Android 15 resumed activity 查询",
-        '"window", "windows"': "旧版 focused window 回退查询",
+        '"window", "displays"': "Android 15 窗口焦点查询，避开 activity dump 崩溃路径",
+        '("window",)': "完整窗口焦点回退查询",
         "actual_package == expected_package": "前台包精确匹配",
         "box=[0, 0, 1, 1] if matched else None": "未知/不匹配状态 fail-closed",
     }
@@ -2350,9 +2384,9 @@ def main(argv=None) -> int:
     ).read_text(encoding="utf-8")
     required_alliance_fragments = {
         "ALLIANCE_OCR_ATTEMPTS = 3": "关键 OCR 三次尝试上限",
-        "ALLIANCE_MAX_COMMISSION_LOOPS = 5": "委托五次循环上限",
+        "ALLIANCE_MAX_COMMISSION_LOOPS = 99": "委托有限循环直到次数用完",
         'f"完成{remaining_count}次"': "按地图剩余次数构造完成按钮文字",
-        "if last_remaining == 1:": "完成1次的剩余次数硬保护",
+        "if batch_count == 1:": "完成1次的剩余次数硬保护",
         "complete_one_is_gray(detail_frame, complete_box)": "灰色完成1次辅助保护",
         "if detail_popup_visible(map_items):": "0/5 误入详情保护",
         "COMMISSION_BACK_THRESHOLD = 0.80": "返回箭头模板阈值",
@@ -2626,7 +2660,7 @@ def main(argv=None) -> int:
         (
             alliance_source,
             'capture("QJNN_AllianceCommissionMapActive", map_frame)',
-            "_stable_commission_click(session, active_target, position_tolerance=node_tolerance)",
+            "_stable_commission_click(session, active_target, position_tolerance=node_tolerance,",
         ),
         (
             alliance_source,
@@ -2739,7 +2773,7 @@ def main(argv=None) -> int:
 
     arena_required_fragments = {
         "ARENA_STAGE_BUTTON_ROI = (220, 1160, 460, 300)": "真实 ArenaHome 登上舞台 ROI 校准",
-        "ARENA_MAX_BATTLES = 5": "最多五轮比赛硬上限",
+        "while home.remaining > 0:": "按实际剩余次数挑战至归零",
         "ARENA_MAX_REWARD_DISMISSES = 4": "最多四层奖励硬上限",
         "ARENA_POLL_INTERVAL_SECONDS = 0.5": "状态轮询间隔",
         "ARENA_PAGE_TIMEOUT_SECONDS = 20.0": "页面有限等待",
@@ -2756,7 +2790,7 @@ def main(argv=None) -> int:
         "target=_arena_reward_target(session,newest_items,newest)": "奖励点击前第二帧识别",
         "session.sleep(ARENA_POLL_INTERVAL_SECONDS)": "奖励点击后等待再识别",
         'log("Arena remaining count did not decrease")': "次数未下降安全失败",
-        'log(f"[Arena] remaining: {home.remaining}/5")': "每轮剩余次数日志",
+        'log(f"[Arena] remaining: {home.remaining}")': "每轮实际剩余次数日志",
         "return ArenaResult(False, None, 0, \"entry_not_found\")": "未知入口安全失败",
         "controller = context.tasker.controller": "正式 Maa Controller 帧来源",
         'capture("QJNN_ArenaHomeWaitFailure", frame)': "ArenaHome 等待失败帧采集",
@@ -3223,8 +3257,8 @@ def main(argv=None) -> int:
         common_popup_capture_source = ""
     common_popup_requirements = {
         "MAX_COMMON_POPUP_DISMISS = 5": "公共弹窗五层硬上限",
-        "COMMON_ACHIEVEMENT_POPUP_RECT = (80, 230, 560, 760)": "成就弹窗主体区域",
-        "COMMON_ACHIEVEMENT_SAFE_RECT = (120, 570, 200, 45)": "成就弹窗安全点击区域",
+        "COMMON_ACHIEVEMENT_POPUP_RECT = (80, 380, 560, 350)": "成就弹窗主体区域",
+        "COMMON_ACHIEVEMENT_SAFE_RECT = (240, 750, 240, 60)": "成就弹窗框外关闭区域",
         "COMMON_ACHIEVEMENT_SHARE_FORBIDDEN_RECT = (500, 630, 170, 100)": "真实分享按钮禁区",
         "COMMON_POPUP_DISAPPEAR_TIMEOUT_SECONDS = 5.0": "弹窗消失等待上限",
         "COMMON_POPUP_POLL_INTERVAL_SECONDS = 0.4": "弹窗消失轮询间隔",
@@ -3262,11 +3296,11 @@ def main(argv=None) -> int:
     for fragment, purpose in common_popup_requirements.items():
         if fragment not in common_popup_source:
             errors.append(f"qjnn_common_popup.py: 缺少{purpose}")
-    popup_rect = (80, 230, 560, 760)
-    popup_safe_rect = (120, 570, 200, 45)
+    popup_rect = (80, 380, 560, 350)
+    popup_safe_rect = (240, 750, 240, 60)
     popup_share_forbidden = (500, 630, 170, 100)
-    if not rect_contains(list(popup_rect), list(popup_safe_rect)):
-        errors.append("qjnn_common_popup.py: SafeRect 必须完全位于 PopupRect 内")
+    if rects_intersect(list(popup_rect), list(popup_safe_rect)):
+        errors.append("qjnn_common_popup.py: 成就关闭区域必须位于弹窗及分享按钮外")
     if rects_intersect(list(popup_safe_rect), list(popup_share_forbidden)):
         errors.append("qjnn_common_popup.py: SafeRect 禁止与 ShareForbiddenRect 相交")
     if "RandomClick" in common_popup_source:
@@ -3421,10 +3455,16 @@ def main(argv=None) -> int:
             "QJNN_CommonPopupRuntime", {}
         )
         expected_common_runtime = {
-            "recognition": "OCR",
-            "expected": ["新成就达成", "学会新技能"],
-            "roi": [90, 220, 540, 260],
-            "threshold": 0.7,
+            "recognition": "Or",
+            "any_of": [
+                "QJNN_CommonAchievementTitleOcr",
+                {"recognition": "OCR",
+                 "expected": [r"^\s*自\s*动\s*播\s*放[\s▶►▷▸>ⅡI‖∥|⏸]*$"],
+                 "threshold": 0.85},
+                {"recognition": "OCR", "expected": [r"^\s*(确\s*[定认]|取\s*消)\s*$"],
+                 "threshold": 0.85},
+                {"recognition": "Custom", "custom_recognition": "qjnn_home_theme_needed"},
+            ],
             "action": "Custom",
             "custom_action": "qjnn_common_popup_runtime",
             "on_error": ["QJNN_SafeStop"],

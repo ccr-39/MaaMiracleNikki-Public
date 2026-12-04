@@ -17,8 +17,10 @@ except ImportError:  # MaaFramework is optional for offline tests.
 
 COMMON_POPUP_REFERENCE_SIZE = (720, 1280)
 COMMON_ACHIEVEMENT_TITLE_ROI = (90, 220, 540, 260)
-COMMON_ACHIEVEMENT_POPUP_RECT = (80, 230, 560, 760)
-COMMON_ACHIEVEMENT_SAFE_RECT = (120, 570, 200, 45)
+# The achievement card does not dismiss from its body. Its outside area is
+# below both the card and share button, clear of the stage action buttons.
+COMMON_ACHIEVEMENT_POPUP_RECT = (80, 380, 560, 350)
+COMMON_ACHIEVEMENT_SAFE_RECT = (240, 750, 240, 60)
 COMMON_ACHIEVEMENT_SHARE_FORBIDDEN_RECT = (500, 630, 170, 100)
 COMMON_ACHIEVEMENT_STRUCTURE_THRESHOLD = 0.22
 # Measured on the 720x1280 skill-unlock capture. Keep the dismissal region
@@ -41,7 +43,9 @@ class CommonPopupKind(str, Enum):
     ACHIEVEMENT = "achievement"
     SKILL_UNLOCK = "skill_unlock"
     NOTICE_CONFIRM = "notice_confirm"
+    NOTICE_CANCEL = "notice_cancel"
     NOTICE_OUTSIDE = "notice_outside"
+    DIALOG_AUTO_PLAY = "dialog_auto_play"
     UNKNOWN = "unknown"
 
 
@@ -180,6 +184,12 @@ def _information_notice(frame, items):
     foreground = [i for i in items if i.score >= COMMON_POPUP_OCR_THRESHOLD
                   and rect_contains(center, _box_tuple(i.box))]
     body = "".join(_normalize_text(i.text) for i in foreground)
+    # Startup owns update confirmation and its download wait. Treating this
+    # as a generic notice can stop preflight before startup is submitted.
+    if "检测到有新版本" in body and "更新包大小" in body:
+        return None
+    if "确定要提交" in body or "请确认购买的数量" in body:
+        return None
     if re.search(r"购买|支付|花费|消耗|钻石|删除|分解|重置|清空|补签|充值|兑换|解散|退出|绑定|取消", body):
         return None
     tutorial = any("搭配竞技场新功能上线" in _normalize_text(i.text) for i in foreground)
@@ -251,6 +261,47 @@ def detect_common_safe_popup(
             COMMON_ACHIEVEMENT_SHARE_FORBIDDEN_RECT,
         )
     height, width = frame.shape[:2]
+    play = next((item for item in items
+                 if item.score >= .85 and re.fullmatch(
+                     r"自动播放[▶►▷▸>ⅡI‖∥|⏸]*", _normalize_text(item.text))
+                 and rect_contains((0, 0, width, height), _box_tuple(item.box))
+                 and min(_box_tuple(item.box)[2:]) > 0), None)
+    if play is not None:
+        box = _box_tuple(play.box)
+        return CommonPopupDetection(
+            CommonPopupKind.DIALOG_AUTO_PLAY, True, True, 1.0,
+            box, box, (0, 0, 0, 0), str(play.text), float(play.score), box)
+    texts = [_normalize_text(item.text) for item in items
+             if item.score >= COMMON_POPUP_OCR_THRESHOLD]
+    # Recognized business modals must reach their task's state machine. In
+    # particular, closing a theme/quantity modal here loses selection/receipt.
+    owned = (any("检测到有新版本" in text or "更新包大小" in text for text in texts)
+             or any(text.startswith(("快速过关", "是否只快速完成")) for text in texts)
+              or any("确定要提交" in text or re.search(r"请确认购.{0,3}数量", text)
+                     or "确定要扩建" in text or "是否要前往该城市" in text
+                     for text in texts)
+              or "8小时" in "".join(texts)
+              and any("确认选择" in text or "结束前不能取消" in text for text in texts)
+              or any("自定义主题" in text for text in texts)
+              and "取消" in texts and "确定" in texts)
+    if owned:
+        return detect_common_safe_popup(None, [])
+    confirms = [item for item in items if item.score >= .85
+                and _normalize_text(item.text) in {"确定", "确认"}
+                and rect_contains((0, 0, width, height), _box_tuple(item.box))
+                and min(_box_tuple(item.box)[2:]) > 0]
+    cancels = [item for item in items if item.score >= .85
+               and _normalize_text(item.text) == "取消"
+               and rect_contains((0, 0, width, height), _box_tuple(item.box))
+               and min(_box_tuple(item.box)[2:]) > 0]
+    buttons = cancels or confirms
+    if len(buttons) == 1:
+        confirm = buttons[0]
+        box = _box_tuple(confirm.box)
+        return CommonPopupDetection(
+            CommonPopupKind.NOTICE_CANCEL if cancels else CommonPopupKind.NOTICE_CONFIRM,
+            True, True, 1.0,
+            box, box, (0, 0, 0, 0), str(confirm.text), float(confirm.score), box)
     popup_rect = _scaled_rect(COMMON_ACHIEVEMENT_POPUP_RECT, width, height)
     safe_rect = _scaled_rect(COMMON_ACHIEVEMENT_SAFE_RECT, width, height)
     forbidden_rect = _scaled_rect(
@@ -286,6 +337,12 @@ def detect_common_safe_popup(
         # Closing a skill card reveals this business-owned settlement card.
         # Its “获得奖励” text must not turn it into an unknown common popup.
         kind = CommonPopupKind.NONE
+    elif any(item.score >= .6 and _normalize_text(item.text) in {"恭喜获得", "获得奖励"}
+             and width / 6 <= item.box.center[0] <= width * 5 / 6
+             and height / 16 <= item.box.center[1] <= height * .4 for item in items):
+        # A successful confirmation often opens a reward card immediately.
+        # Its task-specific reward handler owns the next click.
+        kind = CommonPopupKind.NONE
     elif structure_present and (share is not None or reward is not None):
         # Popup-like structure, but not a whitelisted type. Block it without input.
         kind = CommonPopupKind.UNKNOWN
@@ -314,10 +371,13 @@ def detect_common_safe_popup(
 
 
 def validate_common_popup_geometry(detection: CommonPopupDetection | None = None) -> bool:
-    if detection is not None and detection.kind in {CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE}:
+    if detection is not None and detection.kind is CommonPopupKind.DIALOG_AUTO_PLAY:
+        return (min(detection.safe_rect[2:]) > 0
+                and rect_contains(detection.popup_rect, detection.safe_rect))
+    if detection is not None and detection.kind in {CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE}:
         return (min(detection.safe_rect[2:]) > 0 and
                 (rect_contains(detection.popup_rect, detection.safe_rect)
-                 if detection.kind is CommonPopupKind.NOTICE_CONFIRM else
+                  if detection.kind in {CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM} else
                  not rects_intersect(detection.popup_rect, detection.safe_rect)))
     if detection is not None and detection.kind is CommonPopupKind.SKILL_UNLOCK:
         return (
@@ -325,16 +385,13 @@ def validate_common_popup_geometry(detection: CommonPopupDetection | None = None
             and not rects_intersect(detection.popup_rect, detection.safe_rect)
             and not rects_intersect(detection.safe_rect, detection.share_forbidden_rect)
         )
-    if not rect_contains(
-        COMMON_ACHIEVEMENT_POPUP_RECT, COMMON_ACHIEVEMENT_SAFE_RECT
-    ):
-        return False
-    if rects_intersect(
-        COMMON_ACHIEVEMENT_SAFE_RECT,
-        COMMON_ACHIEVEMENT_SHARE_FORBIDDEN_RECT,
-    ):
-        return False
-    return True
+    popup, safe, forbidden = (
+        (detection.popup_rect, detection.safe_rect, detection.share_forbidden_rect)
+        if detection is not None else
+        (COMMON_ACHIEVEMENT_POPUP_RECT, COMMON_ACHIEVEMENT_SAFE_RECT,
+         COMMON_ACHIEVEMENT_SHARE_FORBIDDEN_RECT))
+    return (min(safe[2:]) > 0 and not rects_intersect(popup, safe)
+            and not rects_intersect(safe, forbidden))
 
 
 _common_popup_capture: Callable[[str, object], bool] | None = None
@@ -378,6 +435,10 @@ class CommonPopupGuard:
             if self.capture is not None:
                 self.capture("QJNN_CommonPopupUnknown", frame)
             raise CommonPopupUnknownError("unknown common popup; zero-click SafeStop")
+        if (detection.kind is CommonPopupKind.DIALOG_AUTO_PLAY
+                and re.search(r"[ⅡI‖∥|⏸]", detection.title_text or "")):
+            self.log("[CommonDialog] auto-play already active; waiting for dialogue")
+            return True
         if self.dismiss_count >= self.dismiss_limit(detection):
             raise CommonPopupLimitError("common popup dismiss limit reached")
         if detection.kind is CommonPopupKind.ACHIEVEMENT:
@@ -403,8 +464,10 @@ class CommonPopupGuard:
             if detection.kind is CommonPopupKind.SKILL_UNLOCK
             else "QJNN_CommonAchievementPopup"
         )
-        if detection.kind in {CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE}:
+        if detection.kind in {CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE}:
             capture_state = "QJNN_CommonInformationPopup"
+        if detection.kind is CommonPopupKind.DIALOG_AUTO_PLAY:
+            capture_state = "QJNN_CommonDialogAutoPlay"
         if detection.share_box is not None:
             if rects_intersect(safe, detection.share_box):
                 raise CommonPopupHandlingError("SafeRect intersects OCR share box")
@@ -448,6 +511,24 @@ class CommonPopupGuard:
         frame,
         items: Sequence[OcrLike],
     ) -> tuple[bool, int]:
+        detection = detect_common_safe_popup(frame, items)
+        if detection.kind is CommonPopupKind.DIALOG_AUTO_PLAY:
+            # Auto-play is a toggle: submit at most one click, then observe
+            # until dialogue ends. Never retry it as a dismiss button.
+            self.inspect_and_handle(frame, items, session.click)
+            deadline = session.monotonic() + 180
+            polls = 0
+            absent = 0
+            while session.monotonic() < deadline:
+                session.sleep(COMMON_POPUP_POLL_INTERVAL_SECONDS)
+                fresh = session.capture_frame()
+                fresh_items = session.recognize_text(fresh)
+                current = detect_common_safe_popup(fresh, fresh_items)
+                polls += 1
+                absent = absent + 1 if current.kind is not CommonPopupKind.DIALOG_AUTO_PLAY else 0
+                if absent >= 3:
+                    return True, polls
+            raise CommonPopupDisappearTimeout("dialogue auto-play timed out; no repeat toggle")
         handled = self.inspect_and_handle(frame, items, session.click)
         if not handled:
             return False, 0
@@ -585,6 +666,7 @@ def wait_for_popup_disappear(
     deadline = started + timeout
     polls = 0
     confirmed_present_polls = 0
+    absent_polls = 0
     last_frame = None
     last_detection = detect_common_safe_popup(None, [])
     previous_frame = None
@@ -599,8 +681,17 @@ def wait_for_popup_disappear(
         detection = detect_common_safe_popup(last_frame, items)
         last_detection = detection
         if detection.kind is CommonPopupKind.NONE:
-            log(f"[CommonPopupDebug] popup disappeared after {polls} polls")
-            return True, polls, last_frame, detection
+            absent_polls += 1
+            confirmed_present_polls = 0
+            previous_frame = previous_detection = None
+            # A single OCR miss during the opening/closing animation is not
+            # proof that the modal is gone. Observe settled, consecutive frames.
+            if (absent_polls >= COMMON_POPUP_RECLICK_CONFIRM_POLLS
+                    and session.monotonic() - started >= COMMON_POPUP_ANIMATION_SETTLE_SECONDS):
+                log(f"[CommonPopupDebug] popup disappeared after {polls} polls")
+                return True, polls, last_frame, detection
+            continue
+        absent_polls = 0
         if detection.kind is CommonPopupKind.UNKNOWN:
             return False, polls, last_frame, detection
         stable = (session.monotonic() - started >= COMMON_POPUP_ANIMATION_SETTLE_SECONDS
@@ -640,6 +731,7 @@ def poll_target_with_common_popups(
     loading_capture: Callable[[str, object], bool] | None = None,
     on_timeout: Callable[[object, Sequence[OcrLike]], None] | None = None,
     log: Callable[[str], None] = print,
+    business_owned_popup_kinds: frozenset[CommonPopupKind] = frozenset(),
 ):
     if timeout <= 0 or interval <= 0:
         raise ValueError("poll timeout and interval must be positive")
@@ -657,10 +749,12 @@ def poll_target_with_common_popups(
             pending_snapshot = None
         # These overlays expose clickable business controls underneath them.
         # Dismiss the modal before trusting any of those background controls.
+        popup_kind = detect_common_safe_popup(last_frame, last_items).kind
         blocking_overlay = (
-            detect_common_safe_popup(last_frame, last_items).kind
-            in {CommonPopupKind.ACHIEVEMENT, CommonPopupKind.SKILL_UNLOCK,
-                CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE}
+            popup_kind not in business_owned_popup_kinds
+            and popup_kind in {CommonPopupKind.ACHIEVEMENT, CommonPopupKind.SKILL_UNLOCK,
+                CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM, CommonPopupKind.NOTICE_OUTSIDE,
+                CommonPopupKind.DIALOG_AUTO_PLAY}
         )
         value = None
         if not blocking_overlay:
@@ -736,12 +830,27 @@ def handle_transient_if_present(
                 next_popup = detect_common_safe_popup(fresh_frame, fresh_items)
                 if next_popup.kind is CommonPopupKind.NONE:
                     break
-                if next_popup.kind is not CommonPopupKind.ACHIEVEMENT:
+                if next_popup.kind is CommonPopupKind.SKILL_UNLOCK:
+                    # The skill animation can briefly lose its OCR title and
+                    # reappear in the handoff. Give it the full disappearance
+                    # window before authorizing another verified safe click.
+                    disappeared, extra_polls, _, last_detection = wait_for_popup_disappear(
+                        session, log=log, dismissed_detection=next_popup)
+                    polls += extra_polls
+                    if last_detection.kind is CommonPopupKind.UNKNOWN:
+                        raise CommonPopupUnknownError("unknown popup during skill handoff")
+                    if disappeared:
+                        fresh_frame = session.capture_frame()
+                        fresh_items = session.recognize_text(fresh_frame)
+                        if detect_common_safe_popup(fresh_frame, fresh_items).kind is CommonPopupKind.NONE:
+                            break
+                        raise CommonPopupDisappearTimeout("skill handoff did not remain clear")
+                elif next_popup.kind not in {CommonPopupKind.ACHIEVEMENT, CommonPopupKind.DIALOG_AUTO_PLAY,
+                                            CommonPopupKind.NOTICE_CANCEL, CommonPopupKind.NOTICE_CONFIRM,
+                                            CommonPopupKind.NOTICE_OUTSIDE}:
                     log("[GlobalTransientGuard] unconfirmed popup in handoff capture; no additional clicks")
                     return GlobalTransientResult.ERROR, fresh_frame, fresh_items
-                # A second achievement can arrive between clearing one card
-                # and handing control back. Require a separate settled capture
-                # before treating it as another dismissible card.
+                # Require a separate settled capture before another dismissal.
                 session.sleep(COMMON_POPUP_ANIMATION_SETTLE_SECONDS)
                 frame = session.capture_frame()
                 items = session.recognize_text(frame)
@@ -751,8 +860,8 @@ def handle_transient_if_present(
                     break
                 if (frame is fresh_frame or not _retry_presence_confirmed(settled)
                         or not _same_stable_popup(fresh_frame, frame, next_popup, settled)):
-                    raise CommonPopupDisappearTimeout("next achievement is not confirmed on a fresh frame")
-                log("[GlobalTransientGuard] next achievement confirmed; continuing dismissal")
+                    raise CommonPopupDisappearTimeout("handoff popup is not confirmed on a fresh frame")
+                log(f"[GlobalTransientGuard] {settled.kind.value} confirmed; continuing dismissal")
         except CommonPopupHandlingError as exc:
             log(f"[GlobalTransientGuard] {detection.kind.value} error: {exc}")
             return GlobalTransientResult.ERROR, frame, items
@@ -1096,10 +1205,14 @@ class CommonPopupPreflightAction(CustomAction):
                 from qjnn_common_popup_capture import CommonPopupCaptureManager
 
                 self._capture_manager = CommonPopupCaptureManager()
-            return run_common_popup_preflight(
+            ready = run_common_popup_preflight(
                 _make_runtime_session(context),
                 capture=self._capture_manager.capture_once,
             )
+            if not ready:
+                return False
+            from qjnn_home_theme import ensure_home_theme
+            return ensure_home_theme(context)
         except Exception as exc:
             print(f"[CommonPopupPreflight] failed: {exc}")
             return False
@@ -1115,10 +1228,13 @@ class CommonPopupRuntimeAction(CustomAction):
     def run(self, context, argv) -> bool:
         try:
             from qjnn_common_popup_capture import CommonPopupCaptureManager
+            from qjnn_home_theme import runtime_session, needs_theme_recovery, run_theme_recovery
 
-            session = _make_runtime_session(context)
+            session = runtime_session(context)
             frame = session.capture_frame()
             items = session.recognize_text(frame)
+            if needs_theme_recovery(session, items, frame):
+                return run_theme_recovery(session)
             manager = CommonPopupCaptureManager()
             guard = CommonPopupGuard(capture=manager.capture_once)
             guard.dismiss_count = self._dismiss_count

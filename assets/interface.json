@@ -9,7 +9,7 @@
         "基于 MaaFramework 的《奇迹暖暖》日常自动化工具。",
         "首次运行请先执行“连接与截图测试”；实验任务不会处理付费弹窗。"
     ],
-    "version": "0.1.2-rc.2",
+    "version": "0.1.2-rc.3",
     "controller": [
         {
             "name": "Android",
@@ -64,7 +64,7 @@
             "name": "启动并尝试进入主页（实验）",
             "entry": "QJNN_StartAndEnterHome",
             "allow_back_to_home_recovery": false,
-            "description": "启动游戏；已确认在游戏内页面时直接完成，保留当前页面供后续任务处理。登录页等待用户手动登录。",
+            "description": "启动游戏，登录需手动完成。目前仅支持浅空悠歌主题；所有正式任务检测到陌生主题主页时，都会自动切换并返回 P2 后继续。",
             "option": [
                 "游戏包名"
             ]

@@ -2,7 +2,9 @@
 
 游戏画面、角色、美术、界面、文字、标志及商标属于《奇迹暖暖》相关权利人，不属于项目 MIT 授权范围。
 
-**以下游戏局部识别模板的再分发授权尚未确认。** v0.1.2-rc.2 源码和 Windows 包包含运行所需的 22 张 PNG；局部裁剪、识别用途、公开发布、注明来源或免责声明均不构成授权，也不表示本项目有权将这些素材授予他人。
+**以下游戏局部识别模板的再分发授权尚未确认。** v0.1.2-rc.3 源码和 Windows 包包含运行所需的 24 张 PNG；局部裁剪、识别用途、公开发布、注明来源或免责声明均不构成授权，也不表示本项目有权将这些素材授予他人。
+
+本次新增两张活动待领取感叹号局部模板，同样未确认再分发授权。不以既往公开发布作为本次授权依据。
 
 ## 识别模板清单
 
@@ -13,6 +15,7 @@
 | common/chapter_back_arrow.png | 1 | 章节返回控件；待确认 |
 | competition/home_back_button.png、judge_back_button.png、like_thumb.png | 3 | 评选赛返回、点赞识别；待确认 |
 | daily/makeup_diamond.png、signin_claim.png、signin_entry.png、signin_page_marker.png | 4 | 补签钻石、签到领取、入口和页标题；待确认 |
+| daily/event_pending_badge.png、event_calendar_pending_badge.png | 2 | 活动封面与日历待领取感叹号；待确认 |
 | decompose/workshop_back_arrow.png | 1 | 设计工坊返回控件；待确认 |
 | dreamweaver/missing_clothes_plus.png、purchase_plus_one.png | 2 | 缺衣入口、数量加一；待确认 |
 | home_pages/current_theme/left_arrow.png、right_arrow.png | 2 | 主页翻页；原始来源仍待确认，不能仅因图形简单推定有权授权 |
